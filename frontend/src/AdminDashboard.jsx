@@ -1,21 +1,26 @@
+// frontend/src/AdminDashboard.jsx
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Box, Paper, Typography, Grid, Card, CardContent,
   Button, Table, TableBody, TableCell, TableContainer, TableHead,
   TableRow, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, MenuItem, Alert, IconButton, Tab, Tabs, CircularProgress,
-  Avatar, Divider
+  Avatar, Divider, Link
 } from '@mui/material';
 import {
   People, Hotel, BookOnline, Star, Delete, Edit,
   CheckCircle, Cancel, Pending, Refresh,
-  Bed as BedIcon
+  Bed as BedIcon,
+  Verified as VerifiedIcon,
+  OpenInNew as OpenInNewIcon
 } from '@mui/icons-material';
 import RoomManager from './RoomManager';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 function AdminDashboard() {
+  const navigate = useNavigate();
   const [stats, setStats] = useState(null);
   const [users, setUsers] = useState([]);
   const [hostels, setHostels] = useState([]);
@@ -273,7 +278,14 @@ function AdminDashboard() {
           <TableContainer component={Paper} sx={{ borderRadius: 3 }}>
             <Table>
               <TableHead sx={{ bgcolor: '#f8f9fa' }}>
-                <TableRow><TableCell sx={{ fontWeight: 700 }}>Name</TableCell><TableCell sx={{ fontWeight: 700 }}>City</TableCell><TableCell sx={{ fontWeight: 700 }}>Price</TableCell><TableCell sx={{ fontWeight: 700 }}>Owner</TableCell><TableCell sx={{ fontWeight: 700 }}>Rating</TableCell><TableCell sx={{ fontWeight: 700 }}>Actions</TableCell></TableRow>
+                <TableRow>
+                  <TableCell sx={{ fontWeight: 700 }}>Name</TableCell>
+                  <TableCell sx={{ fontWeight: 700 }}>City</TableCell>
+                  <TableCell sx={{ fontWeight: 700 }}>Price</TableCell>
+                  <TableCell sx={{ fontWeight: 700 }}>Owner</TableCell>
+                  <TableCell sx={{ fontWeight: 700 }}>Rating</TableCell>
+                  <TableCell sx={{ fontWeight: 700 }}>Actions</TableCell>
+                </TableRow>
               </TableHead>
               <TableBody>
                 {hostels.map((h) => (
@@ -281,11 +293,57 @@ function AdminDashboard() {
                     <TableCell sx={{ fontWeight: 500 }}>{h.name}</TableCell>
                     <TableCell>{h.city}</TableCell>
                     <TableCell>{formatPrice(h.price_per_year)}</TableCell>
-                    <TableCell>{h.owner_name || 'N/A'}</TableCell>
+                    {/* ✅ UPDATED: Owner cell is now a clickable link to owner profile */}
+                    <TableCell>
+                      {h.owner_name ? (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                          <VerifiedIcon sx={{ fontSize: 14, color: '#4caf50' }} />
+                          <Link
+                            component="button"
+                            onClick={() => navigate(`/owner/${h.owner_id}`)}
+                            underline="hover"
+                            sx={{
+                              color: '#e94560',
+                              fontWeight: 600,
+                              fontSize: '0.875rem',
+                              textAlign: 'left',
+                              '&:hover': { color: '#c73652' }
+                            }}
+                          >
+                            {h.owner_name}
+                          </Link>
+                        </Box>
+                      ) : (
+                        <Chip label="No Owner" size="small" color="warning" variant="outlined" />
+                      )}
+                    </TableCell>
                     <TableCell>⭐ {h.rating || 'New'}</TableCell>
                     <TableCell>
                       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
                         <Button size="small" variant="contained" onClick={() => { setSelectedHostelId(h.id); setSelectedHostelName(h.name); setTabValue(3); }} sx={{ bgcolor: '#0f3460', borderRadius: 50, px: 2, py: 0.5, fontSize: '0.7rem', '&:hover': { bgcolor: '#1a1a2e' } }}>🛏️ Rooms</Button>
+                        {h.owner_id && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<OpenInNewIcon sx={{ fontSize: 14 }} />}
+                            onClick={() => navigate(`/owner/${h.owner_id}`)}
+                            sx={{
+                              borderColor: '#e94560',
+                              color: '#e94560',
+                              borderRadius: 50,
+                              px: 2,
+                              py: 0.5,
+                              fontSize: '0.7rem',
+                              textTransform: 'none',
+                              '&:hover': {
+                                bgcolor: 'rgba(233,69,96,0.05)',
+                                borderColor: '#c73652'
+                              }
+                            }}
+                          >
+                            Owner
+                          </Button>
+                        )}
                         <IconButton size="small" onClick={() => handleDeleteHostel(h.id)} sx={{ color: '#e94560' }}><Delete fontSize="small" /></IconButton>
                       </Box>
                     </TableCell>
