@@ -13,7 +13,6 @@ const multer = require('multer');
 const fs = require('fs');
 const sgMail = require('@sendgrid/mail');
 
-
 // Add this right after: const app = express();
 const loginAttempts = {}; 
 const MAX_ATTEMPTS = 3;
@@ -597,16 +596,20 @@ app.get('/api/auth/github/callback',
 
 // ============ HOSTEL ROUTES ============
 
-// Get all hostels
+// ✅ UPDATED: Get all hostels (now includes owner info)
 app.get('/api/hostels', async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT 
-        *,
-        COALESCE(rating, 0) as rating,
-        COALESCE(review_count, 0) as review_count
-      FROM hostels 
-      ORDER BY id DESC
+        h.*,
+        COALESCE(h.rating, 0) as rating,
+        COALESCE(h.review_count, 0) as review_count,
+        u.full_name as owner_name,
+        u.email as owner_email,
+        u.phone as owner_phone
+      FROM hostels h
+      LEFT JOIN users u ON h.owner_id = u.id
+      ORDER BY h.id DESC
     `);
     res.json(result.rows);
   } catch (err) {
@@ -615,12 +618,22 @@ app.get('/api/hostels', async (req, res) => {
   }
 });
 
-// Get single hostel WITH rooms
+// ✅ UPDATED: Get single hostel WITH rooms AND owner info
 app.get('/api/hostels/:id', async (req, res) => {
   const { id } = req.params;
   try {
-    // 1. Get the hostel
-    const hostelResult = await pool.query('SELECT * FROM hostels WHERE id = $1', [id]);
+    // 1. Get the hostel with owner info
+    const hostelResult = await pool.query(
+      `SELECT h.*, 
+        u.full_name as owner_name, 
+        u.email as owner_email,
+        u.phone as owner_phone,
+        u.created_at as owner_since
+       FROM hostels h
+       LEFT JOIN users u ON h.owner_id = u.id
+       WHERE h.id = $1`,
+      [id]
+    );
     if (hostelResult.rows.length === 0) {
       return res.status(404).json({ error: 'Hostel not found' });
     }
@@ -640,7 +653,7 @@ app.get('/api/hostels/:id', async (req, res) => {
   }
 });
 
-// ✅ NEW: Public route to get rooms for a hostel (for students)
+// Public route to get rooms for a hostel (for students)
 app.get('/api/hostels/:id/rooms', async (req, res) => {
   const { id } = req.params;
   try {
@@ -846,6 +859,104 @@ app.delete('/api/hostels/:id', authenticate, async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to delete hostel' });
+  }
+});
+
+// ============ ✅ NEW: OWNER ROUTES ============
+
+// Get owner info for a specific hostel (public)
+app.get('/api/hostels/:id/owner', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `SELECT 
+        u.id,
+        u.full_name,
+        u.email,
+        u.phone,
+        u.created_at,
+        h.name as hostel_name
+       FROM hostels h
+       JOIN users u ON h.owner_id = u.id
+       WHERE h.id = $1`,
+      [id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Owner not found for this hostel' });
+    }
+
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Error fetching owner info:', err);
+    res.status(500).json({ error: 'Failed to fetch owner info' });
+  }
+});
+
+// Get all hostels managed by a specific owner (public)
+app.get('/api/owners/:ownerId/hostels', async (req, res) => {
+  const { ownerId } = req.params;
+  try {
+    const ownerCheck = await pool.query(
+      `SELECT id, full_name, email, phone, created_at 
+       FROM users 
+       WHERE id = $1 AND role = 'owner'`,
+      [ownerId]
+    );
+
+    if (ownerCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Owner not found' });
+    }
+
+    const hostels = await pool.query(
+      `SELECT id, name, city, state, address, images, price_per_year, 
+              rating, review_count, available, category, is_premium, premium_tier
+       FROM hostels 
+       WHERE owner_id = $1 
+       ORDER BY id DESC`,
+      [ownerId]
+    );
+
+    res.json({
+      owner: ownerCheck.rows[0],
+      hostels: hostels.rows,
+      totalHostels: hostels.rows.length
+    });
+  } catch (err) {
+    console.error('Error fetching owner hostels:', err);
+    res.status(500).json({ error: 'Failed to fetch owner hostels' });
+  }
+});
+
+// Get owner stats (public - for owner profile page)
+app.get('/api/owners/:ownerId/stats', async (req, res) => {
+  const { ownerId } = req.params;
+  try {
+    const hostelsCount = await pool.query(
+      'SELECT COUNT(*) as total FROM hostels WHERE owner_id = $1',
+      [ownerId]
+    );
+
+    const avgRating = await pool.query(
+      `SELECT ROUND(AVG(rating)::numeric, 1) as avg_rating
+       FROM hostels WHERE owner_id = $1 AND rating > 0`,
+      [ownerId]
+    );
+
+    const totalReviews = await pool.query(
+      `SELECT COALESCE(SUM(review_count), 0) as total_reviews
+       FROM hostels WHERE owner_id = $1`,
+      [ownerId]
+    );
+
+    res.json({
+      totalHostels: parseInt(hostelsCount.rows[0].total),
+      averageRating: parseFloat(avgRating.rows[0].avg_rating) || 0,
+      totalReviews: parseInt(totalReviews.rows[0].total_reviews) || 0
+    });
+  } catch (err) {
+    console.error('Error fetching owner stats:', err);
+    res.status(500).json({ error: 'Failed to fetch owner stats' });
   }
 });
 
@@ -2363,4 +2474,5 @@ server.listen(PORT, () => {
   console.log(`Image upload enabled`);
   console.log(`Chat enabled`);
   console.log(`SMS notifications enabled (MNotify)`);
+  console.log(`✅ Owner info endpoints enabled`);
 });

@@ -6,7 +6,7 @@ import {
   Rating, CircularProgress, Alert, IconButton, Container,
   ImageList, ImageListItem, Card, CardContent, Dialog,
   DialogTitle, DialogContent, DialogActions, TextField,
-  useMediaQuery, useTheme
+  useMediaQuery, useTheme, Avatar
 } from '@mui/material';
 import {
   ArrowBack as ArrowBackIcon,
@@ -21,7 +21,11 @@ import {
   Share as ShareIcon,
   People as PeopleIcon,
   CheckCircle as CheckCircleIcon,
-  AddPhotoAlternate as AddPhotoIcon
+  AddPhotoAlternate as AddPhotoIcon,
+  Verified as VerifiedIcon,
+  Phone as PhoneIcon,
+  Email as EmailIcon,
+  ArrowForward as ArrowForwardIcon
 } from '@mui/icons-material';
 import ImageGallery from './ImageGallery';
 import Reviews from './reviews.jsx';
@@ -96,9 +100,9 @@ function HostelDetails() {
     }
   };
 
-  // ✅ FIXED: Only returns the specific room prices (no random fallbacks)
+  // ✅ Returns the specific room prices (no random fallbacks)
   const getRoomPrice = (type, room) => {
-    if (!room) return 0; // No room data, return 0 instead of base hostel price
+    if (!room) return 0;
     switch (type) {
       case '1 in a room':
         return parseFloat(room.price_1_in_room) || 0;
@@ -342,7 +346,7 @@ function HostelDetails() {
   }
 
   // ✅ Calculate lowest room price to display in the header
-  let startingPrice = hostel.price_per_year; // fallback
+  let startingPrice = hostel.price_per_year;
   if (rooms.length > 0) {
     const p1 = getRoomPrice('1 in a room', rooms[0]);
     const p2 = getRoomPrice('2 in a room', rooms[0]);
@@ -391,6 +395,55 @@ function HostelDetails() {
             {hostel.review_count || 0} reviews
           </Typography>
         </Box>
+
+        {/* ✅ OWNER RIBBON - shown in header, links to owner profile */}
+        {hostel.owner_name && (
+          <Box
+            onClick={() => hostel.owner_id && navigate(`/owner/${hostel.owner_id}`)}
+            sx={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 1,
+              mt: 2,
+              px: 1.5,
+              py: 0.6,
+              borderRadius: 50,
+              bgcolor: 'rgba(255,255,255,0.1)',
+              backdropFilter: 'blur(8px)',
+              cursor: 'pointer',
+              transition: 'all 0.2s',
+              '&:hover': {
+                bgcolor: 'rgba(255,255,255,0.2)',
+                '& .owner-ribbon-name': { color: '#e94560' }
+              }
+            }}
+          >
+            <Avatar
+              sx={{
+                width: 26,
+                height: 26,
+                bgcolor: '#e94560',
+                fontSize: '0.8rem',
+                fontWeight: 700
+              }}
+            >
+              {hostel.owner_name.charAt(0).toUpperCase()}
+            </Avatar>
+            <VerifiedIcon sx={{ fontSize: 14, color: '#4caf50' }} />
+            <Typography
+              variant="caption"
+              sx={{ color: 'white', fontSize: '0.75rem' }}
+            >
+              Managed by{' '}
+              <span
+                className="owner-ribbon-name"
+                style={{ fontWeight: 700, transition: 'color 0.2s' }}
+              >
+                {hostel.owner_name}
+              </span>
+            </Typography>
+          </Box>
+        )}
       </Box>
 
       <Container maxWidth="lg" sx={{ mt: -2 }}>
@@ -398,7 +451,6 @@ function HostelDetails() {
         <Paper sx={{ p: 3, borderRadius: 3, mb: 3 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
             <Box>
-              {/* ✅ Shows lowest room price instead of price_per_year */}
               <Typography variant="h5" sx={{ fontWeight: 700, color: '#e94560' }}>
                 From GH₵{startingPrice}
               </Typography>
@@ -448,6 +500,97 @@ function HostelDetails() {
           </Box>
         </Paper>
 
+        {/* ✅ NEW: MEET THE OWNER CARD */}
+        {hostel.owner_name && (
+          <Paper sx={{ p: 3, borderRadius: 3, mb: 3 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2, flexWrap: 'wrap', gap: 1 }}>
+              <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                Meet the Owner
+              </Typography>
+              <Chip
+                icon={<VerifiedIcon sx={{ fontSize: 14 }} />}
+                label="Verified Owner"
+                size="small"
+                sx={{
+                  bgcolor: 'rgba(76,175,80,0.1)',
+                  color: '#4caf50',
+                  fontWeight: 600,
+                  '& .MuiChip-icon': { color: '#4caf50' }
+                }}
+              />
+            </Box>
+
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+              <Avatar
+                sx={{
+                  width: 64,
+                  height: 64,
+                  bgcolor: '#e94560',
+                  fontSize: '1.6rem',
+                  fontWeight: 700,
+                  boxShadow: '0 4px 14px rgba(233,69,96,0.3)'
+                }}
+              >
+                {hostel.owner_name.charAt(0).toUpperCase()}
+              </Avatar>
+
+              <Box sx={{ flex: 1, minWidth: 200 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  {hostel.owner_name}
+                </Typography>
+                <Typography variant="caption" sx={{ color: '#8892b0' }}>
+                  Hostel Owner
+                  {hostel.owner_since && ` • Member since ${new Date(hostel.owner_since).getFullYear()}`}
+                </Typography>
+              </Box>
+
+              <Button
+                variant="outlined"
+                size="small"
+                endIcon={<ArrowForwardIcon />}
+                onClick={() => hostel.owner_id && navigate(`/owner/${hostel.owner_id}`)}
+                sx={{
+                  borderRadius: 50,
+                  borderColor: '#e94560',
+                  color: '#e94560',
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  '&:hover': {
+                    bgcolor: 'rgba(233,69,96,0.05)',
+                    borderColor: '#c73652'
+                  }
+                }}
+              >
+                View Profile
+              </Button>
+            </Box>
+
+            {(hostel.owner_phone || hostel.owner_email) && (
+              <>
+                <Divider sx={{ my: 2 }} />
+                <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, flexWrap: 'wrap' }}>
+                  {hostel.owner_phone && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <PhoneIcon sx={{ fontSize: 16, color: '#8892b0' }} />
+                      <Typography variant="body2" sx={{ color: '#6b7a8f' }}>
+                        {hostel.owner_phone}
+                      </Typography>
+                    </Box>
+                  )}
+                  {hostel.owner_email && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <EmailIcon sx={{ fontSize: 16, color: '#8892b0' }} />
+                      <Typography variant="body2" sx={{ color: '#6b7a8f' }}>
+                        {hostel.owner_email}
+                      </Typography>
+                    </Box>
+                  )}
+                </Box>
+              </>
+            )}
+          </Paper>
+        )}
+
         {/* Rooms Section */}
         <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
           Available Rooms
@@ -469,7 +612,7 @@ function HostelDetails() {
               const price1 = getRoomPrice('1 in a room', room);
               const price2 = getRoomPrice('2 in a room', room);
               const price3 = getRoomPrice('3 in a room', room);
-              
+
               const validPrices = [price1, price2, price3].filter(p => p > 0);
               const minPrice = validPrices.length > 0 ? Math.min(...validPrices) : 0;
 
@@ -493,7 +636,6 @@ function HostelDetails() {
                         <Typography variant="caption" sx={{ color: '#8892b0' }}>Capacity: {room.capacity} guests</Typography>
                       </Box>
 
-                      {/* ✅ Fixed to show actual room prices, removed confusing 'room.price' */}
                       <Box sx={{ mt: 1.5 }}>
                         <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#e94560', mb: 0.5 }}>
                           From GH₵{minPrice} / year
