@@ -47,7 +47,10 @@ import {
   IconButton,
   CardMedia,
   Rating,
-  InputAdornment
+  InputAdornment,
+  Menu, 
+  MenuItem,
+  Link as MuiLink
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import HomeIcon from '@mui/icons-material/Home';
@@ -67,7 +70,7 @@ import Brightness7Icon from '@mui/icons-material/Brightness7';
 import BedIcon from '@mui/icons-material/Bed';
 import BathtubIcon from '@mui/icons-material/Bathtub';
 import SquareFootIcon from '@mui/icons-material/SquareFoot';
-import { Menu, MenuItem } from '@mui/material';
+import VerifiedIcon from '@mui/icons-material/Verified'; // ✅ NEEDED FOR OWNER PROFILE
 
 // ===== IMPORT COMPONENTS =====
 import AddHostel from './AddHostel';
@@ -85,6 +88,7 @@ import LoadingScreen from './components/LoadingScreen';
 import BookingDetails from './BookingDetails';
 import LiveChat from './components/LiveChat';
 import Wishlist from './Wishlist';
+import OwnerProfile from './OwnerProfile'; // ✅ NEEDED FOR OWNER PROFILE
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
@@ -416,20 +420,24 @@ function HomePage() {
   const filteredHostels = getFilteredHostels();
 
   // ============================================
-  // ✅ HOSTEL CARD - WITH PREMIUM BADGE & WISHLIST
+  // ✅ HOSTEL CARD - WITH PREMIUM BADGE, WISHLIST & OWNER INFO
   // ============================================
   const HostelCard = ({ hostel }) => {
     const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-
+    
+    // ✅ WISHLIST STATE
     const [isWishlisted, setIsWishlisted] = useState(false);
     const [wishlistLoading, setWishlistLoading] = useState(false);
+
+    // ✅ ROOM TYPE STATE
     const [selectedRoomType, setSelectedRoomType] = useState('1 in a room');
 
+    // ✅ GET PRICE BASED ON ROOM TYPE
     const getRoomPrice = (roomType) => {
       if (!hostel.rooms || hostel.rooms.length === 0) {
         return hostel.price_per_year || 0;
       }
-
+      
       const room = hostel.rooms[0];
       switch(roomType) {
         case '1 in a room':
@@ -455,14 +463,15 @@ function HomePage() {
       return null;
     };
 
-    const displayAmenities = hostel.amenities && hostel.amenities.length > 0
-      ? hostel.amenities
+    const displayAmenities = hostel.amenities && hostel.amenities.length > 0 
+      ? hostel.amenities 
       : ['Free WiFi', 'Parking', 'Air Conditioning', 'TV', 'Kitchen'];
 
     const roomCount = hostel.rooms?.length || Math.floor(Math.random() * 5) + 1;
     const bathroomCount = Math.floor(roomCount / 2) + 1;
     const sqft = (roomCount * 150) + 50;
 
+    // ✅ CHECK WISHLIST STATUS
     useEffect(() => {
       checkWishlistStatus();
     }, [hostel.id]);
@@ -482,6 +491,7 @@ function HomePage() {
       }
     };
 
+    // ✅ TOGGLE WISHLIST
     const toggleWishlist = async (e) => {
       e.stopPropagation();
       e.preventDefault();
@@ -507,7 +517,7 @@ function HomePage() {
 
         const data = await res.json();
         setIsWishlisted(data.isWishlisted);
-
+        
         if (data.isWishlisted) {
           console.log('❤️ Added to wishlist');
         } else {
@@ -547,7 +557,7 @@ function HomePage() {
           boxShadow: '0 8px 32px rgba(0,0,0,0.08)',
           transition: 'all 0.4s cubic-bezier(0.4, 0, 0.2, 1)',
           cursor: 'pointer',
-          height: 420,
+          height: 440,
           display: 'flex',
           flexDirection: 'column',
           bgcolor: darkMode ? '#1e1e1e' : '#ffffff',
@@ -562,8 +572,8 @@ function HomePage() {
         }}
       >
         {/* Image Section */}
-        <Box sx={{
-          position: 'relative',
+        <Box sx={{ 
+          position: 'relative', 
           height: 200,
           flexShrink: 0,
           bgcolor: darkMode ? '#2d2d2d' : '#f0f2f5',
@@ -771,7 +781,7 @@ function HomePage() {
         </Box>
 
         {/* Content Section */}
-        <CardContent sx={{
+        <CardContent sx={{ 
           p: 2.5,
           flex: 1,
           display: 'flex',
@@ -805,15 +815,62 @@ function HomePage() {
                 textTransform: 'uppercase',
                 letterSpacing: '0.5px',
                 display: 'block',
-                mb: 1
+                mb: 0.5
               }}
             >
               {hostel.category || 'Deluxe Room'} • {hostel.type || 'Premium'}
             </Typography>
 
-            <Box sx={{
-              display: 'flex',
-              gap: 2,
+            {/* ✅ OWNER INFO - "Managed by [Owner]" */}
+            {hostel.owner_name && (
+              <Box
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  if (hostel.owner_id) {
+                    navigate(`/owner/${hostel.owner_id}`);
+                  }
+                }}
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 0.5,
+                  mb: 1,
+                  px: 0.8,
+                  py: 0.3,
+                  borderRadius: 1.5,
+                  bgcolor: darkMode ? 'rgba(233,69,96,0.1)' : 'rgba(233,69,96,0.06)',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s',
+                  '&:hover': {
+                    bgcolor: darkMode ? 'rgba(233,69,96,0.2)' : 'rgba(233,69,96,0.12)',
+                    '& .owner-name': { color: '#c73652' }
+                  }
+                }}
+              >
+                <VerifiedIcon sx={{ fontSize: 12, color: '#4caf50' }} />
+                <Typography
+                  className="owner-name"
+                  variant="caption"
+                  sx={{
+                    color: darkMode ? '#b0b0b0' : '#6b7a8f',
+                    fontSize: '0.68rem',
+                    fontWeight: 500,
+                    transition: 'color 0.2s',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    maxWidth: 160
+                  }}
+                >
+                  By <strong>{hostel.owner_name}</strong>
+                </Typography>
+              </Box>
+            )}
+
+            <Box sx={{ 
+              display: 'flex', 
+              gap: 2, 
               alignItems: 'center',
               mb: 1.5,
               flexWrap: 'wrap'
@@ -872,7 +929,7 @@ function HomePage() {
             </Box>
           </Box>
 
-          {/* ✅ ROOM TYPE SELECTOR - ADDED */}
+          {/* ✅ ROOM TYPE SELECTOR */}
           {hostel.rooms && hostel.rooms.length > 0 && (
             <Box sx={{ display: 'flex', gap: 0.5, mb: 1.5, flexWrap: 'wrap' }}>
               {['1 in a room', '2 in a room', '3 in a room'].map((type) => (
@@ -913,56 +970,51 @@ function HomePage() {
                 variant="contained"
                 size="medium"
                 onClick={onBookNow}
+                disabled={hostel.available === false}
                 sx={{
-                  bgcolor: hostel.available !== false ? '#e94560' : '#666',
-                  borderRadius: 50,
-                  py: 1.2,
+                  borderRadius: 2,
+                  py: 1,
                   fontWeight: 700,
                   fontSize: '0.85rem',
                   textTransform: 'none',
-                  letterSpacing: '0.3px',
+                  bgcolor: '#e94560',
+                  boxShadow: '0 4px 14px rgba(233,69,96,0.3)',
                   '&:hover': {
-                    bgcolor: hostel.available !== false ? '#c73652' : '#555',
-                    boxShadow: '0 4px 20px rgba(233,69,96,0.4)'
+                    bgcolor: '#c73652',
+                    boxShadow: '0 6px 20px rgba(233,69,96,0.4)'
                   },
-                  mt: 1,
-                  position: 'relative',
-                  zIndex: 10,
-                  touchAction: 'manipulation',
-                  cursor: hostel.available !== false ? 'pointer' : 'not-allowed',
-                  '&:active': {
-                    transform: 'scale(0.97)'
+                  '&:disabled': {
+                    bgcolor: darkMode ? 'rgba(255,255,255,0.1)' : '#e0e0e0',
+                    color: darkMode ? '#666' : '#999'
                   }
                 }}
               >
-                {hostel.available !== false ? '✦ Book Now' : 'Not Available'}
+                {hostel.available === false ? 'Unavailable' : 'Book Now'}
               </Button>
             )
           ) : (
-            <Link to="/login" style={{ width: '100%', textDecoration: 'none' }}>
-              <Button
-                fullWidth
-                variant="outlined"
-                size="medium"
-                sx={{
-                  borderRadius: 50,
-                  py: 1.2,
-                  borderColor: '#e94560',
-                  color: '#e94560',
-                  fontWeight: 700,
-                  fontSize: '0.85rem',
-                  textTransform: 'none',
-                  '&:hover': {
-                    bgcolor: 'rgba(233,69,96,0.05)',
-                    borderColor: '#c73652',
-                    boxShadow: '0 4px 20px rgba(233,69,96,0.15)'
-                  },
-                  mt: 1
-                }}
-              >
-                Login to Book
-              </Button>
-            </Link>
+            <Button
+              fullWidth
+              variant="contained"
+              size="medium"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigate('/login');
+              }}
+              sx={{
+                borderRadius: 2,
+                py: 1,
+                fontWeight: 700,
+                fontSize: '0.85rem',
+                textTransform: 'none',
+                bgcolor: '#e94560',
+                '&:hover': {
+                  bgcolor: '#c73652'
+                }
+              }}
+            >
+              Login to Book
+            </Button>
           )}
         </CardContent>
       </Card>
@@ -1319,7 +1371,7 @@ function HomePage() {
                           }}
                         >
                           <Typography variant="h5" sx={{ fontWeight: 700, color: '#e94560' }}>
-                            {type === '1 in a room' ? '' : type === '2 in a room' ? '' : ''}
+                            {type === '1 in a room' ? '🛏️' : type === '2 in a room' ? '🛏️🛏️' : '🛏️🛏️🛏️'}
                           </Typography>
                           <Typography variant="caption" sx={{ fontWeight: 600 }}>
                             {type}
@@ -1497,6 +1549,11 @@ function HomePage() {
         open={supportOpen}
         onClose={() => setSupportOpen(false)}
         darkMode={darkMode}
+        toggleDarkMode={toggleDarkMode}
+        user={user}
+        onLogout={handleLogout}
+        onMenuClick={() => setSidebarOpen(true)}
+        onSupportClick={() => setSupportOpen(true)}
       />
 
       <Box sx={{ flexGrow: 1, p: 4 }}>
@@ -1508,91 +1565,78 @@ function HomePage() {
                 Hostel<span style={{ color: '#e94560' }}>Finder</span>
               </Typography>
               <Typography variant="body2" sx={{ color: '#8892b0' }}>
-                Find your perfect hostel near campus
+                Find Your Perfect Space
               </Typography>
             </Box>
           </Box>
+        </Box>
 
-          <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-            <IconButton onClick={handleMenuClick} sx={{ color: darkMode ? 'white' : '#1a1a2e' }}><MoreVertIcon /></IconButton>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+          <Menu
+            anchorEl={anchorEl}
+            open={open}
+            onClose={handleMenuClose}
+          >
+            {getMenuItems().map((item, index) => (
+              item.divider ? <Divider key={index} /> : (
+                <MenuItem
+                  key={index}
+                  onClick={() => {
+                    handleMenuClose();
+                    if (item.action === 'darkMode') toggleDarkMode();
+                    else if (item.action === 'whatsapp') window.open('https://wa.me/233595023480', '_blank');
+                    else if (item.action === 'call') window.location.href = 'tel:+233507194524';
+                    else if (item.action === 'logout') handleLogout();
+                    else if (item.path) navigate(item.path);
+                  }}
+                  sx={{
+                    color: darkMode ? 'white' : '#1a1a2e',
+                    '&:hover': { bgcolor: darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)' },
+                    ...(item.className === 'menu-item-danger' && { color: '#e94560', '&:hover': { bgcolor: 'rgba(233,69,96,0.08)' } }),
+                    ...(item.className === 'menu-item-whatsapp' && { '&:hover': { bgcolor: 'rgba(37,211,102,0.08)' } }),
+                    ...(item.className === 'menu-item-call' && { '&:hover': { bgcolor: 'rgba(233,69,96,0.08)' } })
+                  }}
+                >
+                  <ListItemIcon sx={{ minWidth: 36 }}>{item.icon}</ListItemIcon>
+                  <ListItemText primary={item.label} />
+                </MenuItem>
+              )
+            ))}
+          </Menu>
 
-            <Menu
-              anchorEl={anchorEl}
-              open={open}
-              onClose={handleMenuClose}
-              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-              transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-              PaperProps={{
-                sx: {
-                  borderRadius: 3,
-                  mt: 1,
-                  minWidth: 200,
-                  bgcolor: darkMode ? '#1e1e1e' : 'white',
-                  boxShadow: '0 8px 30px rgba(0,0,0,0.12)'
-                }
-              }}
-            >
-              {getMenuItems().map((item, index) => (
-                item.divider ? <Divider key={index} /> : (
-                  <MenuItem
-                    key={index}
-                    onClick={() => {
-                      handleMenuClose();
-                      if (item.action === 'darkMode') toggleDarkMode();
-                      else if (item.action === 'whatsapp') window.open('https://wa.me/233595023480', '_blank');
-                      else if (item.action === 'call') window.location.href = 'tel:+233507194524';
-                      else if (item.action === 'logout') handleLogout();
-                      else if (item.path) navigate(item.path);
-                    }}
-                    sx={{
-                      color: darkMode ? 'white' : '#1a1a2e',
-                      '&:hover': { bgcolor: darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)' },
-                      ...(item.className === 'menu-item-danger' && { color: '#e94560', '&:hover': { bgcolor: 'rgba(233,69,96,0.08)' } }),
-                      ...(item.className === 'menu-item-whatsapp' && { '&:hover': { bgcolor: 'rgba(37,211,102,0.08)' } }),
-                      ...(item.className === 'menu-item-call' && { '&:hover': { bgcolor: 'rgba(233,69,96,0.08)' } })
-                    }}
-                  >
-                    <ListItemIcon sx={{ minWidth: 36 }}>{item.icon}</ListItemIcon>
-                    <ListItemText primary={item.label} />
-                  </MenuItem>
-                )
-              ))}
-            </Menu>
+          <BackToHomeButton />
+          <LanguageSwitcher />
 
-            <BackToHomeButton />
-            <LanguageSwitcher />
+          <Button variant="text" onClick={() => setShowMap(!showMap)} sx={{ color: '#e94560', fontWeight: 600 }}>
+            {showMap ? ' List View' : ' Map View'}
+          </Button>
 
-            <Button variant="text" onClick={() => setShowMap(!showMap)} sx={{ color: '#e94560', fontWeight: 600 }}>
-              {showMap ? ' List View' : ' Map View'}
-            </Button>
+          <TextField
+            placeholder={t('search.placeholder')}
+            size="small"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            sx={{
+              bgcolor: darkMode ? '#1e1e1e' : 'white',
+              borderRadius: 50,
+              '& .MuiOutlinedInput-root': { borderRadius: 50 }
+            }}
+            InputProps={{ startAdornment: <SearchIcon sx={{ color: '#8892b0', mr: 1 }} /> }}
+          />
 
-            <TextField
-              placeholder={t('search.placeholder')}
-              size="small"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              sx={{
-                bgcolor: darkMode ? '#1e1e1e' : 'white',
-                borderRadius: 50,
-                '& .MuiOutlinedInput-root': { borderRadius: 50 }
-              }}
-              InputProps={{ startAdornment: <SearchIcon sx={{ color: '#8892b0', mr: 1 }} /> }}
-            />
+          {(user?.role === 'admin' || user?.role === 'owner') && (
+            <Link to="/add-hostel">
+              <Button variant="contained" sx={{ background: 'linear-gradient(135deg, #e94560, #c73652)', borderRadius: 50, px: 4, fontWeight: 700 }}>
+                + Add Hostel
+              </Button>
+            </Link>
+          )}
 
-            {(user?.role === 'admin' || user?.role === 'owner') && (
-              <Link to="/add-hostel">
-                <Button variant="contained" sx={{ background: 'linear-gradient(135deg, #e94560, #c73652)', borderRadius: 50, px: 4, fontWeight: 700 }}>
-                  + Add Hostel
-                </Button>
-              </Link>
-            )}
-
-            <IconButton onClick={() => navigate('/profile')} sx={{ width: 44, height: 44, bgcolor: 'rgba(233,69,96,0.1)' }}>
-              <Avatar src={user?.avatar || ''} sx={{ width: 36, height: 36, bgcolor: '#e94560' }}>
-                {user?.full_name?.charAt(0) || 'U'}
-              </Avatar>
-            </IconButton>
-          </Box>
+          <IconButton onClick={() => navigate('/profile')} sx={{ width: 44, height: 44, bgcolor: 'rgba(233,69,96,0.1)' }}>
+            <Avatar src={user?.avatar || ''} sx={{ width: 36, height: 36, bgcolor: '#e94560' }}>
+              {user?.full_name?.charAt(0) || 'U'}
+            </Avatar>
+          </IconButton>
         </Box>
 
         <CategoryFilter
@@ -1652,145 +1696,60 @@ function HomePage() {
               {selectedCategory === 'all' ? '✦ Luxury Properties' :
                selectedCategory === 'hostel' ? '✦ Hostels' : '✦ Homestels'}
             </Typography>
-            {loading ? (
-              <Typography sx={{ textAlign: 'center', color: '#8892b0', py: 4 }}>Loading hostels...</Typography>
-            ) : filteredHostels.length === 0 ? (
-              <Typography sx={{ textAlign: 'center', color: '#8892b0', py: 4 }}>
-                No {selectedCategory !== 'all' ? selectedCategory : ''} properties found
-              </Typography>
-            ) : (
-              <Grid container spacing={3}>
-                {filteredHostels.map((hostel) => (
-                  <Grid item xs={12} sm={6} md={4} lg={3} key={hostel.id}>
-                    <HostelCard hostel={hostel} />
-                  </Grid>
-                ))}
-              </Grid>
-            )}
+            <Grid container spacing={3} sx={{ mb: 4 }}>
+              {filteredHostels.map((hostel) => (
+                <Grid item xs={12} sm={6} md={4} key={hostel.id}>
+                  <HostelCard hostel={hostel} />
+                </Grid>
+              ))}
+            </Grid>
           </>
         )}
       </Box>
 
       <Dialog
-        open={!!bookingDialog}
-        onClose={() => {
-          setBookingDialog(null);
-          setSelectedRoom(null);
-          setPhoneNumber('');
-          setRoomType('');
-          setGuests(1);
-          setBookingError('');
-          setBookingSuccess('');
-        }}
+        open={Boolean(bookingDialog)}
+        onClose={() => setBookingDialog(null)}
         maxWidth="sm"
         fullWidth
       >
-        <DialogTitle sx={{ color: '#1a1a2e', fontWeight: 700 }}>
-           Book {bookingDialog?.name}
+        <DialogTitle sx={{ fontWeight: 700 }}>
+          Book {bookingDialog?.name}
         </DialogTitle>
 
         <DialogContent>
           {bookingError && <Alert severity="error" sx={{ mb: 2 }}>{bookingError}</Alert>}
           {bookingSuccess && <Alert severity="success" sx={{ mb: 2 }}>{bookingSuccess}</Alert>}
-
-          <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Typography variant="body2" sx={{ color: '#8892b0' }}>
-                Price: GH₵{bookingDialog?.price_per_year}/year
-              </Typography>
-              <Chip
-                label={bookingDialog?.available !== false ? "Available" : "Unavailable"}
-                color={bookingDialog?.available !== false ? "success" : "error"}
-                size="small"
-              />
-            </Box>
-
-            <TextField
-              label=" Phone Number"
-              type="tel"
-              fullWidth
-              value={phoneNumber}
-              onChange={(e) => setPhoneNumber(e.target.value)}
-              placeholder="0244123456"
-              helperText="Enter your phone number for booking confirmation"
-              required
-            />
-
-            <Box>
-              <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>
-                 Select Room Type
-              </Typography>
-              <Grid container spacing={1}>
-                {['1 in a room', '2 in a room', '3 in a room'].map((type) => (
-                  <Grid item xs={4} key={type}>
-                    <Card
-                      onClick={() => setRoomType(type)}
-                      sx={{
-                        cursor: 'pointer',
-                        border: roomType === type ? '2px solid #e94560' : '1px solid #ddd',
-                        borderRadius: 2,
-                        p: 2,
-                        textAlign: 'center',
-                        transition: 'all 0.3s ease',
-                        bgcolor: roomType === type ? 'rgba(233,69,96,0.05)' : 'white',
-                        '&:hover': {
-                          borderColor: '#e94560',
-                          transform: 'scale(1.02)'
-                        }
-                      }}
-                    >
-                      <Typography variant="h5" sx={{ fontWeight: 700, color: '#e94560' }}>
-                        {type === '1 in a room' ? '' : type === '2 in a room' ? '' : ''}
-                      </Typography>
-                      <Typography variant="caption" sx={{ fontWeight: 600 }}>
-                        {type}
-                      </Typography>
-                      {roomType === type && (
-                        <Typography variant="caption" sx={{ color: '#e94560', display: 'block' }}>
-                           Selected
-                        </Typography>
-                      )}
-                    </Card>
-                  </Grid>
-                ))}
-              </Grid>
-              {!roomType && (
-                <Typography variant="caption" sx={{ color: '#e94560', display: 'block', mt: 1 }}>
-                   Please select a room type
-                </Typography>
-              )}
-            </Box>
-          </Box>
-        </DialogContent>
-
-        <DialogActions sx={{ p: 3, pt: 0 }}>
-          <Button
-            onClick={() => {
-              setBookingDialog(null);
-              setSelectedRoom(null);
-              setPhoneNumber('');
-              setRoomType('');
-              setGuests(1);
-              setBookingError('');
-              setBookingSuccess('');
-            }}
-            sx={{ color: '#8892b0' }}
+          <TextField
+            fullWidth
+            label="Phone Number"
+            value={phoneNumber}
+            onChange={(e) => setPhoneNumber(e.target.value)}
+            placeholder="0244123456"
+            sx={{ mt: 2, mb: 2 }}
+          />
+          <TextField
+            fullWidth
+            select
+            label="Room Type"
+            value={roomType}
+            onChange={(e) => setRoomType(e.target.value)}
+            sx={{ mb: 2 }}
           >
-            Cancel
-          </Button>
+            <MenuItem value="1 in a room">1 in a room</MenuItem>
+            <MenuItem value="2 in a room">2 in a room</MenuItem>
+            <MenuItem value="3 in a room">3 in a room</MenuItem>
+          </TextField>
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}>
+          <Button onClick={() => setBookingDialog(null)}>Cancel</Button>
           <Button
             variant="contained"
             onClick={handleConfirmBooking}
-            disabled={bookingLoading || !phoneNumber || !roomType}
-            sx={{
-              background: 'linear-gradient(135deg, #e94560, #c73652)',
-              borderRadius: 50,
-              px: 4,
-              fontWeight: 600,
-              '&:hover': { background: 'linear-gradient(135deg, #c73652, #a82842)' }
-            }}
+            disabled={bookingLoading}
+            sx={{ bgcolor: '#e94560', '&:hover': { bgcolor: '#c73652' } }}
           >
-            {bookingLoading ? 'Booking...' : 'Confirm'}
+            {bookingLoading ? 'Booking...' : 'Confirm Booking'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1830,7 +1789,7 @@ function HomePage() {
 }
 
 // ============================================
-// MAIN LAYOUT
+// ✅ MAIN APP COMPONENT WITH ALL ROUTES
 // ============================================
 function MainLayout() {
   return (
@@ -1853,6 +1812,8 @@ function MainLayout() {
         <Route path="/premium" element={<PremiumManager />} />
         <Route path="/wishlist" element={<Wishlist />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
+        {/* ✅ NEW: Owner Profile Route */}
+        <Route path="/owner/:ownerId" element={<OwnerProfile />} />
       </Routes>
     </>
   );
