@@ -13,6 +13,9 @@ const multer = require('multer');
 const fs = require('fs');
 const sgMail = require('@sendgrid/mail');
 
+// ============ CLERK IMPORTS ============
+const { clerkMiddleware, getAuth, clerkClient } = require('@clerk/express');
+
 // Add this right after: const app = express();
 const loginAttempts = {}; 
 const MAX_ATTEMPTS = 3;
@@ -53,12 +56,17 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
+
 app.use(express.json());
+
+// ============ CLERK MIDDLEWARE ============
+// MUST be after express.json() and before any route that uses getAuth()
+app.use(clerkMiddleware());
+
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 const bookingRoutes = require('./src/routes/bookingRoutes');
 app.use('/api/bookings', bookingRoutes);
-
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 const reviewRoutes = require('./src/routes/reviewRoutes');
 app.use('/api/reviews', reviewRoutes);
@@ -106,7 +114,7 @@ const adUpload = multer({
   limits: { fileSize: 10 * 1024 * 1024 }
 });
 
-// ============ TOKEN GENERATION ============
+// ============ TOKEN GENERATION (kept for backward compatibility) ============
 const generateToken = (user) => {
   return jwt.sign(
     { userId: user.id, email: user.email, role: user.role },
@@ -115,7 +123,7 @@ const generateToken = (user) => {
   );
 };
 
-// ============ AUTH FUNCTIONS ============
+// ============ AUTH FUNCTIONS (kept for legacy register/login) ============
 async function registerUser(email, password, full_name, phone, role = 'student') {
   const existingUser = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
   if (existingUser.rows.length > 0) {
@@ -170,26 +178,71 @@ function verifyToken(token) {
   }
 }
 
+// ============ CLERK-POWERED AUTHENTICATE ============
 async function authenticate(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'No token provided' });
-  }
+  try {
+    const { isAuthenticated, userId } = getAuth(req);
 
-  const token = authHeader.split(' ')[1];
-  const decoded = verifyToken(token);
+    if (!isAuthenticated || !userId) {
+      return res.status(401).json({ error: 'No token provided' });
+    }
 
-  if (!decoded) {
+    // Look up user in our DB by Clerk ID
+    let result = await pool.query(
+      'SELECT id, email, full_name, phone, role FROM users WHERE clerk_user_id = $1',
+      [userId]
+    );
+
+    // Auto-create DB user on first sign-in
+    if (result.rows.length === 0) {
+      let email = '';
+      let fullName = '';
+      let phone = '';
+
+      try {
+        const clerkUser = await clerkClient.users.getUser(userId);
+        email = clerkUser.emailAddresses?.[0]?.emailAddress || '';
+        fullName = `${clerkUser.firstName || ''} ${clerkUser.lastName || ''}`.trim() || email || 'User';
+        phone = clerkUser.phoneNumbers?.[0]?.phoneNumber || '';
+      } catch (clerkErr) {
+        console.error('Failed to fetch Clerk user:', clerkErr.message);
+      }
+
+      // Try to link to an existing user by email (e.g. migrated users)
+      if (email) {
+        const existingByEmail = await pool.query(
+          'SELECT id, email, full_name, phone, role FROM users WHERE email = $1',
+          [email]
+        );
+
+        if (existingByEmail.rows.length > 0) {
+          await pool.query(
+            'UPDATE users SET clerk_user_id = $1 WHERE id = $2',
+            [userId, existingByEmail.rows[0].id]
+          );
+          result = existingByEmail;
+        }
+      }
+
+      // If still not found, create fresh record
+      if (result.rows.length === 0) {
+        const insert = await pool.query(
+          `INSERT INTO users (clerk_user_id, email, full_name, phone, role)
+           VALUES ($1, $2, $3, $4, 'student')
+           RETURNING id, email, full_name, phone, role`,
+          [userId, email || `${userId}@clerk.local`, fullName, phone]
+        );
+        result = insert;
+      }
+    }
+
+    req.user = result.rows[0];
+    req.userId = result.rows[0].id;
+    next();
+  } catch (err) {
+    console.error('Auth error:', err.message);
     return res.status(401).json({ error: 'Invalid token' });
   }
-
-  const result = await pool.query('SELECT id, email, full_name, role FROM users WHERE id = $1', [decoded.userId]);
-  if (result.rows.length === 0) {
-    return res.status(401).json({ error: 'User not found' });
-  }
-
-  req.user = result.rows[0];
-  next();
 }
 
 // ============ FORGOT PASSWORD ============
@@ -436,7 +489,7 @@ app.post('/api/auth/resend-otp', async (req, res) => {
   }
 });
 
-// Google Callback
+// Google Callback (legacy passport – kept, but unused by frontend now)
 app.get('/api/auth/google/callback',
   passport.authenticate('google', { 
     failureRedirect: '/login',
@@ -474,7 +527,7 @@ app.get('/api/auth/github/callback',
   }
 );
 
-// ============ AUTH ROUTES ============
+// ============ AUTH ROUTES (legacy – kept for compatibility) ============
 
 // Register
 app.post('/api/auth/register', async (req, res) => {
@@ -496,7 +549,7 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
-// Login
+// Login (legacy – frontend now uses Clerk)
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body;
   
@@ -507,7 +560,6 @@ app.post('/api/auth/login', async (req, res) => {
   const key = email.toLowerCase().trim();
   const now = Date.now();
 
-  // 1. Check if the user is currently locked out
   if (loginAttempts[key] && loginAttempts[key].lockedUntil > now) {
     const minutesLeft = Math.ceil((loginAttempts[key].lockedUntil - now) / 60000);
     return res.status(429).json({ 
@@ -515,28 +567,21 @@ app.post('/api/auth/login', async (req, res) => {
     });
   }
 
-  // 2. Clear lock if the time has passed
   if (loginAttempts[key] && loginAttempts[key].lockedUntil && loginAttempts[key].lockedUntil <= now) {
     delete loginAttempts[key];
   }
 
   try {
-    // Try to login (this uses your existing loginUser function)
     const result = await loginUser(email, password);
-    
-    // 3. SUCCESS: Reset the attempts
     if (loginAttempts[key]) delete loginAttempts[key];
     res.json(result);
-
   } catch (err) {
-    // 4. FAILURE: Record the attempt
     if (!loginAttempts[key]) {
       loginAttempts[key] = { attempts: 1, lockedUntil: null };
     } else {
       loginAttempts[key].attempts += 1;
     }
 
-    // 5. Lock the account if 3 attempts are reached
     if (loginAttempts[key].attempts >= MAX_ATTEMPTS) {
       loginAttempts[key].lockedUntil = now + LOCK_TIME;
       return res.status(429).json({ 
@@ -544,7 +589,6 @@ app.post('/api/auth/login', async (req, res) => {
       });
     }
 
-    // Return specific error with attempts left
     const attemptsLeft = MAX_ATTEMPTS - loginAttempts[key].attempts;
     res.status(401).json({ 
       error: `Invalid credentials. ${attemptsLeft} attempt(s) left before lockout.` 
@@ -552,14 +596,12 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
-// ============ SOCIAL LOGIN ROUTES ============
+// ============ SOCIAL LOGIN ROUTES (legacy) ============
 
-// Google Login
 app.get('/api/auth/google',
   passport.authenticate('google', { scope: ['profile', 'email'] })
 );
 
-// Google Callback
 app.get('/api/auth/google/callback',
   passport.authenticate('google', { failureRedirect: '/login' }),
   (req, res) => {
@@ -574,12 +616,10 @@ app.get('/api/auth/google/callback',
   }
 );
 
-// GitHub Login
 app.get('/api/auth/github',
   passport.authenticate('github', { scope: ['user:email'] })
 );
 
-// GitHub Callback
 app.get('/api/auth/github/callback',
   passport.authenticate('github', { failureRedirect: '/login' }),
   (req, res) => {
@@ -596,12 +636,13 @@ app.get('/api/auth/github/callback',
 
 // ============ HOSTEL ROUTES ============
 
-// ✅ UPDATED: Get all hostels (now includes owner info)
+// ✅ Get all hostels (includes owner info + owner_id for frontend navigation)
 app.get('/api/hostels', async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT 
         h.*,
+        h.owner_id,
         COALESCE(h.rating, 0) as rating,
         COALESCE(h.review_count, 0) as review_count,
         u.full_name as owner_name,
@@ -618,7 +659,7 @@ app.get('/api/hostels', async (req, res) => {
   }
 });
 
-// ✅ UPDATED: Get single hostel WITH rooms AND owner info
+// ✅ Get single hostel WITH rooms AND owner info
 app.get('/api/hostels/:id', async (req, res) => {
   const { id } = req.params;
   try {
@@ -639,11 +680,7 @@ app.get('/api/hostels/:id', async (req, res) => {
     }
     
     const hostel = hostelResult.rows[0];
-
-    // 2. Get the rooms for this hostel
     const roomsResult = await pool.query('SELECT * FROM rooms WHERE hostel_id = $1', [id]);
-    
-    // 3. Attach the rooms to the hostel object
     hostel.rooms = roomsResult.rows;
 
     res.json(hostel);
@@ -668,15 +705,13 @@ app.get('/api/hostels/:id/rooms', async (req, res) => {
   }
 });
 
-// Create hostel with room prices
 app.post('/api/hostels', authenticate, async (req, res) => {
   const { 
     name, address, city, state, zip_code, description, 
     amenities, images, available, category,
-    rooms  // ← Now includes room prices
+    rooms
   } = req.body;
 
-  // 1. Validation (No longer requiring price_per_year from frontend)
   if (!name || !address || !city) {
     return res.status(400).json({ error: 'Name, address, and city are required' });
   }
@@ -685,11 +720,9 @@ app.post('/api/hostels', authenticate, async (req, res) => {
     return res.status(403).json({ error: 'Only hostel owners or admins can add hostels' });
   }
 
-  // 2. Automatically calculate the starting/base price from the rooms
   let calculatedBasePrice = 0;
   if (rooms && Array.isArray(rooms) && rooms.length > 0) {
     const room = rooms[0];
-    // Use the 1-in-a-room price, or 2-in-a-room, or 3-in-a-room, whichever is set first
     calculatedBasePrice = parseFloat(room.price_1_in_room || room.price_2_in_room || room.price_3_in_room || 0);
   }
 
@@ -697,14 +730,13 @@ app.post('/api/hostels', authenticate, async (req, res) => {
   try {
     await client.query('BEGIN');
 
-    // 3. Insert the hostel with the calculated price
     const result = await client.query(
       `INSERT INTO hostels (name, address, city, state, zip_code, description, price_per_year, amenities, owner_id, images, available, category)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        RETURNING *`,
       [
         name, address, city, state, zip_code, description,
-        calculatedBasePrice, // ← Using the calculated price here
+        calculatedBasePrice,
         amenities || [], req.user.id,
         images || [], available !== false, category || 'hostel'
       ]
@@ -712,7 +744,6 @@ app.post('/api/hostels', authenticate, async (req, res) => {
 
     const hostelId = result.rows[0].id;
 
-    // 4. Insert rooms with per-occupancy prices
     if (rooms && Array.isArray(rooms) && rooms.length > 0) {
       for (const room of rooms) {
         await client.query(
@@ -737,7 +768,6 @@ app.post('/api/hostels', authenticate, async (req, res) => {
     }
 
     await client.query('COMMIT');
-
     console.log('Hostel created:', result.rows[0].name, 'Base Price:', calculatedBasePrice);
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -749,13 +779,9 @@ app.post('/api/hostels', authenticate, async (req, res) => {
   }
 });
 
-// Update hostel
 app.put('/api/hostels/:id', authenticate, async (req, res) => {
   const { id } = req.params;
   const updates = req.body;
-  
-  console.log('Updating hostel ID:', id);
-  console.log('Fields to update:', Object.keys(updates));
   
   try {
     const check = await pool.query('SELECT owner_id FROM hostels WHERE id = $1', [id]);
@@ -770,50 +796,22 @@ app.put('/api/hostels/:id', authenticate, async (req, res) => {
     const values = [];
     let paramCount = 1;
 
-    if (updates.name !== undefined) {
-      fields.push(`name = $${paramCount++}`);
-      values.push(updates.name);
-    }
-    if (updates.address !== undefined) {
-      fields.push(`address = $${paramCount++}`);
-      values.push(updates.address);
-    }
-    if (updates.city !== undefined) {
-      fields.push(`city = $${paramCount++}`);
-      values.push(updates.city);
-    }
-    if (updates.state !== undefined) {
-      fields.push(`state = $${paramCount++}`);
-      values.push(updates.state);
-    }
-    if (updates.zip_code !== undefined) {
-      fields.push(`zip_code = $${paramCount++}`);
-      values.push(updates.zip_code);
-    }
-    if (updates.description !== undefined) {
-      fields.push(`description = $${paramCount++}`);
-      values.push(updates.description);
-    }
-    if (updates.price_per_year !== undefined) {
-      fields.push(`price_per_year = $${paramCount++}`);
-      values.push(parseFloat(updates.price_per_year));
-    }
-    if (updates.amenities !== undefined) {
-      fields.push(`amenities = $${paramCount++}`);
-      values.push(updates.amenities || []);
-    }
-    if (updates.images !== undefined) {
-      fields.push(`images = $${paramCount++}`);
-      values.push(updates.images || []);
-    }
-    if (updates.available !== undefined) {
-      fields.push(`available = $${paramCount++}`);
-      values.push(updates.available === true || updates.available === 'true');
-    }
-    if (updates.category !== undefined) {
-      fields.push(`category = $${paramCount++}`);
-      values.push(updates.category || 'hostel');
-    }
+    const pushField = (col, val) => {
+      fields.push(`${col} = $${paramCount++}`);
+      values.push(val);
+    };
+
+    if (updates.name !== undefined) pushField('name', updates.name);
+    if (updates.address !== undefined) pushField('address', updates.address);
+    if (updates.city !== undefined) pushField('city', updates.city);
+    if (updates.state !== undefined) pushField('state', updates.state);
+    if (updates.zip_code !== undefined) pushField('zip_code', updates.zip_code);
+    if (updates.description !== undefined) pushField('description', updates.description);
+    if (updates.price_per_year !== undefined) pushField('price_per_year', parseFloat(updates.price_per_year));
+    if (updates.amenities !== undefined) pushField('amenities', updates.amenities || []);
+    if (updates.images !== undefined) pushField('images', updates.images || []);
+    if (updates.available !== undefined) pushField('available', updates.available === true || updates.available === 'true');
+    if (updates.category !== undefined) pushField('category', updates.category || 'hostel');
 
     if (fields.length === 0) {
       return res.status(400).json({ error: 'No fields to update' });
@@ -821,17 +819,12 @@ app.put('/api/hostels/:id', authenticate, async (req, res) => {
 
     values.push(id);
     const query = `UPDATE hostels SET ${fields.join(', ')} WHERE id = $${paramCount} RETURNING *`;
-    
-    console.log('Query:', query);
-    console.log('Values:', values);
-
     const result = await pool.query(query, values);
     
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Hostel not found' });
     }
     
-    console.log('Hostel updated:', result.rows[0].name, 'Category:', result.rows[0].category);
     res.json({ 
       message: 'Hostel updated successfully', 
       hostel: result.rows[0] 
@@ -842,7 +835,6 @@ app.put('/api/hostels/:id', authenticate, async (req, res) => {
   }
 });
 
-// Delete hostel
 app.delete('/api/hostels/:id', authenticate, async (req, res) => {
   const { id } = req.params;
   try {
@@ -862,7 +854,7 @@ app.delete('/api/hostels/:id', authenticate, async (req, res) => {
   }
 });
 
-// ============ ✅ NEW: OWNER ROUTES ============
+// ============ OWNER ROUTES ============
 
 // Get owner info for a specific hostel (public)
 app.get('/api/hostels/:id/owner', async (req, res) => {
@@ -972,7 +964,6 @@ app.get('/api/users', async (req, res) => {
   }
 });
 
-// Get user profile
 app.get('/api/users/profile', authenticate, async (req, res) => {
   const userId = req.user.id;
 
@@ -995,7 +986,6 @@ app.get('/api/users/profile', authenticate, async (req, res) => {
   }
 });
 
-// Update user profile
 app.put('/api/users/profile', authenticate, async (req, res) => {
   const { full_name, phone } = req.body;
   const userId = req.user.id;
@@ -1023,14 +1013,10 @@ app.put('/api/users/profile', authenticate, async (req, res) => {
   }
 });
 
-// ============ BOOKING ROUTES ============
-// (Handled entirely by bookingRoutes.js, do not duplicate them here)
+// ============ BOOKING / MY-BOOKINGS (legacy endpoints) ============
 
-// Get user's bookings
 app.get('/api/my-bookings', authenticate, async (req, res) => {
   try {
-    console.log('Fetching bookings for user:', req.user.id);
-    
     const result = await pool.query(
       `SELECT bookings.*, 
         hostels.name as hostel_name, 
@@ -1044,7 +1030,6 @@ app.get('/api/my-bookings', authenticate, async (req, res) => {
       [req.user.id]
     );
     
-    console.log('Bookings found:', result.rows.length);
     res.json(result.rows);
   } catch (err) {
     console.error('Error fetching bookings:', err);
@@ -1052,7 +1037,6 @@ app.get('/api/my-bookings', authenticate, async (req, res) => {
   }
 });
 
-// Get booking details
 app.get('/api/bookings/:id', authenticate, async (req, res) => {
   const { id } = req.params;
   try {
@@ -1080,7 +1064,6 @@ app.get('/api/bookings/:id', authenticate, async (req, res) => {
   }
 });
 
-// Cancel booking
 app.put('/api/bookings/:id/cancel', authenticate, async (req, res) => {
   const { id } = req.params;
   try {
@@ -1106,16 +1089,16 @@ app.put('/api/bookings/:id/cancel', authenticate, async (req, res) => {
     );
 
     if (result.rows[0]) {
-      const booking = result.rows[0];
-      const hostelResult = await pool.query('SELECT name FROM hostels WHERE id = $1', [booking.hostel_id]);
+      const b = result.rows[0];
+      const hostelResult = await pool.query('SELECT name FROM hostels WHERE id = $1', [b.hostel_id]);
       const userResult = await pool.query('SELECT email, full_name, phone FROM users WHERE id = $1', [req.user.id]);
       
       if (userResult.rows.length > 0 && userResult.rows[0].phone) {
         const bookingData = {
           hostel_name: hostelResult.rows[0]?.name || 'Hostel',
-          check_in_date: booking.check_in_date,
-          check_out_date: booking.check_out_date,
-          booking_id: booking.id
+          check_in_date: b.check_in_date,
+          check_out_date: b.check_out_date,
+          booking_id: b.id
         };
         
         sendUserBookingCancellation(userResult.rows[0].phone, bookingData).catch(err => {
@@ -1136,7 +1119,6 @@ app.put('/api/bookings/:id/cancel', authenticate, async (req, res) => {
 
 // ============ REVIEW ROUTES ============
 
-// Get all reviews for a hostel
 app.get('/api/hostels/:id/reviews', async (req, res) => {
   const { id } = req.params;
   try {
@@ -1157,7 +1139,6 @@ app.get('/api/hostels/:id/reviews', async (req, res) => {
   }
 });
 
-// Get average rating
 app.get('/api/hostels/:id/rating', async (req, res) => {
   const { id } = req.params;
   try {
@@ -1176,7 +1157,6 @@ app.get('/api/hostels/:id/rating', async (req, res) => {
   }
 });
 
-// Add review
 app.post('/api/hostels/:id/reviews', authenticate, async (req, res) => {
   const { id } = req.params;
   const { rating, comment } = req.body;
@@ -1244,7 +1224,6 @@ app.post('/api/hostels/:id/reviews', authenticate, async (req, res) => {
   }
 });
 
-// Delete review
 app.delete('/api/reviews/:id', authenticate, async (req, res) => {
   const { id } = req.params;
   try {
@@ -1257,25 +1236,7 @@ app.delete('/api/reviews/:id', authenticate, async (req, res) => {
       return res.status(403).json({ error: 'Not authorized' });
     }
 
-    const hostelId = review.rows[0].hostel_id;
     await pool.query('DELETE FROM reviews WHERE id = $1', [id]);
-
-    const ratingResult = await pool.query(
-      `SELECT 
-        COUNT(*) as total_reviews,
-        ROUND(AVG(rating)::numeric, 1) as average_rating
-       FROM reviews 
-       WHERE hostel_id = $1`,
-      [hostelId]
-    );
-
-    await pool.query(
-      `UPDATE hostels 
-       SET rating = $1, total_reviews = $2
-       WHERE id = $3`,
-      [ratingResult.rows[0].average_rating || 0, parseInt(ratingResult.rows[0].total_reviews) || 0, hostelId]
-    );
-
     res.json({ message: 'Review deleted successfully' });
   } catch (err) {
     console.error(err);
@@ -1283,1196 +1244,9 @@ app.delete('/api/reviews/:id', authenticate, async (req, res) => {
   }
 });
 
-// ============ IMAGE UPLOAD ROUTE ============
-const { upload, uploadMultiple, uploadToSupabase } = require('./upload');
-
-app.post('/api/upload/multiple', authenticate, async (req, res) => {
-  try {
-    uploadMultiple(req, res, async function(err) {
-      if (err) {
-        console.error('Multer error:', err);
-        return res.status(400).json({ error: err.message || 'Upload failed' });
-      }
-
-      if (!req.files || req.files.length === 0) {
-        return res.status(400).json({ error: 'No images uploaded' });
-      }
-
-      console.log(`Uploading ${req.files.length} images to Supabase...`);
-
-      const uploadedImages = [];
-      for (const file of req.files) {
-        try {
-          const publicUrl = await uploadToSupabase(file);
-          uploadedImages.push({
-            url: publicUrl,
-            filename: file.originalname
-          });
-          console.log(`Uploaded: ${file.originalname} -> ${publicUrl}`);
-        } catch (uploadError) {
-          console.error('Upload to Supabase failed:', uploadError);
-        }
-      }
-
-      if (uploadedImages.length === 0) {
-        return res.status(500).json({ error: 'No images could be uploaded' });
-      }
-
-      const imageUrls = uploadedImages.map(img => img.url);
-      
-      console.log(`Successfully uploaded ${imageUrls.length} images`);
-      
-      res.status(200).json({
-        success: true,
-        message: `${imageUrls.length} images uploaded successfully`,
-        images: uploadedImages,
-        imageUrls: imageUrls
-      });
-    });
-  } catch (err) {
-    console.error('Upload error:', err);
-    res.status(500).json({ error: err.message || 'Upload failed' });
-  }
-});
-
-// ============ AD UPLOAD ROUTE ============
-app.post('/api/upload/ad', authenticate, adUpload.single('file'), async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  try {
-    if (!req.file) {
-      return res.status(400).json({ error: 'No file uploaded' });
-    }
-
-    const fileUrl = `/uploads/ads/${req.file.filename}`;
-    const isVideo = req.file.mimetype.startsWith('video/');
-
-    res.json({
-      success: true,
-      url: fileUrl,
-      type: isVideo ? 'video' : 'image',
-      filename: req.file.filename
-    });
-
-  } catch (err) {
-    console.error('Ad upload error:', err);
-    res.status(500).json({ error: 'Failed to upload file' });
-  }
-});
-
-// ============ PAYSTACK PAYMENT ROUTES ============
-
-const Paystack = require('paystack')(process.env.PAYSTACK_SECRET_KEY);
-
-app.post('/api/paystack/initialize', authenticate, async (req, res) => {
-  const { bookingId, amount, email } = req.body;
-
-  try {
-    const booking = await pool.query(
-      `SELECT bookings.*, hostels.name as hostel_name 
-       FROM bookings 
-       JOIN hostels ON bookings.hostel_id = hostels.id 
-       WHERE bookings.id = $1 AND bookings.user_id = $2`,
-      [bookingId, req.user.id]
-    );
-
-    if (booking.rows.length === 0) {
-      return res.status(404).json({ error: 'Booking not found' });
-    }
-
-    const response = await Paystack.transaction.initialize({
-      amount: Math.round(parseFloat(amount) * 100),
-      email: email || req.user.email,
-      metadata: {
-        bookingId: bookingId,
-        userId: req.user.id,
-        hostelName: booking.rows[0].hostel_name
-      },
-      callback_url: `${process.env.FRONTEND_URL}/paystack-callback`,
-    });
-
-    res.json({
-      authorization_url: response.data.authorization_url,
-      reference: response.data.reference,
-    });
-
-  } catch (err) {
-    console.error('Paystack error:', err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.get('/api/paystack/verify/:reference', authenticate, async (req, res) => {
-  const { reference } = req.params;
-
-  try {
-    const response = await Paystack.transaction.verify(reference);
-
-    if (response.data.status === 'success') {
-      const bookingId = response.data.metadata?.bookingId;
-
-      if (bookingId) {
-        await pool.query(
-          'UPDATE bookings SET status = $1, payment_status = $2 WHERE id = $3',
-          ['confirmed', 'paid', bookingId]
-        );
-
-        res.json({ 
-          success: true, 
-          message: 'Payment successful! Booking confirmed.',
-          bookingId: bookingId
-        });
-      } else {
-        res.json({ success: false, message: 'Booking ID not found' });
-      }
-    } else {
-      res.json({ success: false, message: 'Payment not successful' });
-    }
-  } catch (err) {
-    console.error('Verification error:', err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// ============ ADMIN ROUTES ============
-
-app.get('/api/admin/stats', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  try {
-    const usersResult = await pool.query('SELECT COUNT(*) as total FROM users');
-    const hostelsResult = await pool.query('SELECT COUNT(*) as total FROM hostels');
-    const bookingsResult = await pool.query('SELECT COUNT(*) as total FROM bookings');
-    const reviewsResult = await pool.query('SELECT COUNT(*) as total FROM reviews');
-
-    const topHostels = await pool.query(
-      `SELECT id, name, city, rating, total_reviews, price_per_year
-       FROM hostels 
-       WHERE total_reviews > 0 
-       ORDER BY rating DESC 
-       LIMIT 5`
-    );
-
-    res.json({
-      stats: {
-        totalUsers: parseInt(usersResult.rows[0].total),
-        totalHostels: parseInt(hostelsResult.rows[0].total),
-        totalBookings: parseInt(bookingsResult.rows[0].total),
-        totalReviews: parseInt(reviewsResult.rows[0].total),
-      },
-      topHostels: topHostels.rows,
-    });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to fetch admin stats' });
-  }
-});
-
-app.get('/api/admin/users', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  try {
-    const result = await pool.query(
-      `SELECT id, email, full_name, role, phone, created_at 
-       FROM users 
-       ORDER BY created_at DESC`
-    );
-    res.json(result.rows);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to fetch users' });
-  }
-});
-
-app.put('/api/admin/users/:id/role', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  const { id } = req.params;
-  const { role } = req.body;
-
-  const validRoles = ['student', 'owner', 'admin'];
-  if (!validRoles.includes(role)) {
-    return res.status(400).json({ error: 'Invalid role' });
-  }
-
-  try {
-    const result = await pool.query(
-      'UPDATE users SET role = $1 WHERE id = $2 RETURNING id, email, full_name, role',
-      [role, id]
-    );
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-    res.json({ message: 'User role updated', user: result.rows[0] });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to update user role' });
-  }
-});
-
-app.delete('/api/admin/users/:id', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  const { id } = req.params;
-
-  try {
-    const result = await pool.query('DELETE FROM users WHERE id = $1 RETURNING id', [id]);
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-    res.json({ message: 'User deleted successfully' });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to delete user' });
-  }
-});
-
-app.get('/api/admin/hostels', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  try {
-    const result = await pool.query(
-      `SELECT h.*, u.full_name as owner_name 
-       FROM hostels h
-       LEFT JOIN users u ON h.owner_id = u.id
-       ORDER BY h.created_at DESC`
-    );
-    res.json(result.rows);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to fetch hostels' });
-  }
-});
-
-app.delete('/api/admin/hostels/:id', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  const { id } = req.params;
-
-  try {
-    const result = await pool.query('DELETE FROM hostels WHERE id = $1 RETURNING id', [id]);
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Hostel not found' });
-    }
-    res.json({ message: 'Hostel deleted successfully' });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to delete hostel' });
-  }
-});
-
-// ============ ADMIN BOOKING MANAGEMENT ============
-
-app.get('/api/admin/bookings', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  try {
-    const result = await pool.query(
-      `SELECT bookings.*, 
-        hostels.name as hostel_name, 
-        users.full_name as user_name,
-        users.email as user_email,
-        users.phone as user_phone
-       FROM bookings 
-       JOIN hostels ON bookings.hostel_id = hostels.id
-       JOIN users ON bookings.user_id = users.id
-       ORDER BY bookings.created_at DESC`
-    );
-    res.json(result.rows);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to fetch bookings' });
-  }
-});
-
-app.put('/api/admin/bookings/:id/status', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  const { id } = req.params;
-  const { status } = req.body;
-
-  const validStatuses = ['pending', 'confirmed', 'cancelled', 'completed'];
-  if (!validStatuses.includes(status)) {
-    return res.status(400).json({ error: 'Invalid status' });
-  }
-
-  try {
-    const result = await pool.query(
-      'UPDATE bookings SET status = $1 WHERE id = $2 RETURNING *',
-      [status, id]
-    );
-    
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Booking not found' });
-    }
-
-    const booking = result.rows[0];
-
-    const hostelResult = await pool.query(
-      'SELECT name FROM hostels WHERE id = $1',
-      [booking.hostel_id]
-    );
-
-    const userResult = await pool.query(
-      'SELECT id, email, full_name, phone FROM users WHERE id = $1',
-      [booking.user_id]
-    );
-
-    console.log('Booking Status Update:');
-    console.log('Booking ID:', booking.id);
-    console.log('New Status:', booking.status);
-    console.log('User Phone:', userResult.rows[0]?.phone || 'No phone found');
-
-    if (userResult.rows.length > 0 && userResult.rows[0].phone) {
-      const bookingData = {
-        hostel_name: hostelResult.rows[0]?.name || 'Hostel',
-        check_in_date: booking.check_in_date,
-        check_out_date: booking.check_out_date,
-        total_price: booking.total_price,
-        booking_id: booking.id
-      };
-
-      if (booking.status === 'confirmed') {
-        console.log('Sending CONFIRMATION SMS to:', userResult.rows[0].phone);
-        try {
-          await sendUserBookingConfirmation(userResult.rows[0].phone, bookingData);
-          console.log('Confirmation SMS sent successfully');
-        } catch (err) {
-          console.error('Failed to send confirmation SMS:', err);
-        }
-      }
-
-      if (booking.status === 'cancelled') {
-        console.log('Sending CANCELLATION SMS to:', userResult.rows[0].phone);
-        try {
-          await sendUserBookingCancellation(userResult.rows[0].phone, bookingData);
-          console.log('Cancellation SMS sent successfully');
-        } catch (err) {
-          console.error('Failed to send cancellation SMS:', err);
-        }
-      }
-    } else {
-      console.log('User phone number not found in database');
-    }
-
-    res.json({
-      message: `Booking ${status} successfully`,
-      booking: result.rows[0],
-      sms_sent: userResult.rows[0]?.phone ? true : false
-    });
-
-  } catch (err) {
-    console.error('Error updating booking status:', err);
-    res.status(500).json({ error: 'Failed to update booking status' });
-  }
-});
-
-// ============ AD ROUTES ============
-
-app.get('/api/ads', async (req, res) => {
-  try {
-    const { position } = req.query;
-    let query = 'SELECT * FROM ads WHERE active = true';
-    if (position) {
-      query += ` AND position = '${position}'`;
-    }
-    query += ' ORDER BY created_at DESC';
-    
-    const result = await pool.query(query);
-    res.json(result.rows);
-  } catch (err) {
-    console.error('Error fetching ads:', err);
-    res.status(500).json({ error: 'Failed to fetch ads' });
-  }
-});
-
-app.post('/api/ads', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  const { title, description, image, link, position, price, active } = req.body;
-
-  try {
-    const result = await pool.query(
-      `INSERT INTO ads (title, description, image, link, position, price, active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING *`,
-      [title, description, image, link, position, parseFloat(price), active !== false]
-    );
-    res.status(201).json(result.rows[0]);
-  } catch (err) {
-    console.error('Error creating ad:', err);
-    res.status(500).json({ error: 'Failed to create ad' });
-  }
-});
-
-app.put('/api/ads/:id', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  const { id } = req.params;
-  const { title, description, image, link, position, price, active } = req.body;
-
-  try {
-    const result = await pool.query(
-      `UPDATE ads 
-       SET title = $1, description = $2, image = $3, link = $4, 
-           position = $5, price = $6, active = $7
-       WHERE id = $8
-       RETURNING *`,
-      [title, description, image, link, position, parseFloat(price), active !== false, id]
-    );
-    res.json(result.rows[0]);
-  } catch (err) {
-    console.error('Error updating ad:', err);
-    res.status(500).json({ error: 'Failed to update ad' });
-  }
-});
-
-app.delete('/api/ads/:id', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  const { id } = req.params;
-
-  try {
-    await pool.query('DELETE FROM ads WHERE id = $1', [id]);
-    res.json({ message: 'Ad deleted successfully' });
-  } catch (err) {
-    console.error('Error deleting ad:', err);
-    res.status(500).json({ error: 'Failed to delete ad' });
-  }
-});
-
-app.post('/api/ads/:id/click', async (req, res) => {
-  const { id } = req.params;
-
-  try {
-    await pool.query(
-      'UPDATE ads SET clicks = clicks + 1 WHERE id = $1',
-      [id]
-    );
-    res.json({ success: true });
-  } catch (err) {
-    console.error('Error tracking click:', err);
-    res.status(500).json({ error: 'Failed to track click' });
-  }
-});
-
-// ============ PREMIUM ROUTES ============
-
-const checkExpiredPremium = async () => {
-  try {
-    const result = await pool.query(`
-      UPDATE hostels 
-      SET is_premium = false, premium_tier = 'free', premium_expiry = NULL
-      WHERE premium_expiry IS NOT NULL AND premium_expiry < NOW()
-      RETURNING id, name
-    `);
-    
-    if (result.rows.length > 0) {
-      console.log(`Auto-expired ${result.rows.length} premium listings:`, 
-        result.rows.map(h => h.name).join(', ')
-      );
-    }
-  } catch (err) {
-    console.error('Error expiring premium listings:', err);
-  }
-};
-
-checkExpiredPremium();
-setInterval(checkExpiredPremium, 60 * 60 * 1000);
-
-app.post('/api/premium/upgrade', authenticate, async (req, res) => {
-  const { hostelId, tier } = req.body;
-
-  console.log('Premium upgrade request:', { hostelId, tier });
-
-  if (!hostelId || !tier) {
-    return res.status(400).json({ error: 'Hostel ID and tier are required' });
-  }
-
-  if (!['premium', 'vip', 'free'].includes(tier)) {
-    return res.status(400).json({ error: 'Invalid tier. Use premium, vip, or free' });
-  }
-
-  try {
-    const check = await pool.query('SELECT owner_id FROM hostels WHERE id = $1', [hostelId]);
-    if (check.rows.length === 0) {
-      return res.status(404).json({ error: 'Hostel not found' });
-    }
-
-    if (check.rows[0].owner_id !== req.user.id && req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Not authorized' });
-    }
-
-    if (tier === 'free') {
-      const result = await pool.query(
-        `UPDATE hostels 
-         SET is_premium = false, premium_tier = 'free', premium_expiry = NULL
-         WHERE id = $1
-         RETURNING *`,
-        [hostelId]
-      );
-      
-      await pool.query(
-        `UPDATE premium_subscriptions 
-         SET status = 'cancelled' 
-         WHERE hostel_id = $1 AND status = 'active'`,
-        [hostelId]
-      );
-      
-      return res.json({
-        message: 'Premium removed successfully',
-        hostel: result.rows[0]
-      });
-    }
-
-    const startDate = new Date();
-    const expiryDate = new Date();
-    expiryDate.setDate(expiryDate.getDate() + 30);
-
-    const result = await pool.query(
-      `UPDATE hostels 
-       SET is_premium = true, premium_tier = $1, premium_expiry = $2
-       WHERE id = $3
-       RETURNING *`,
-      [tier, expiryDate, hostelId]
-    );
-
-    const price = tier === 'vip' ? 250 : 100;
-
-    const existingSub = await pool.query(
-      `SELECT id FROM premium_subscriptions 
-       WHERE hostel_id = $1 AND status = 'active'`,
-      [hostelId]
-    );
-
-    if (existingSub.rows.length > 0) {
-      await pool.query(
-        `UPDATE premium_subscriptions 
-         SET tier = $1, price = $2, end_date = $3, start_date = $4
-         WHERE id = $5`,
-        [tier, price, expiryDate, startDate, existingSub.rows[0].id]
-      );
-    } else {
-      await pool.query(
-        `INSERT INTO premium_subscriptions (hostel_id, tier, price, start_date, end_date, status)
-         VALUES ($1, $2, $3, $4, $5, 'active')`,
-        [hostelId, tier, price, startDate, expiryDate]
-      );
-    }
-
-    console.log('Hostel upgraded to:', tier, 'expires on:', expiryDate);
-    res.json({
-      message: `Hostel upgraded to ${tier.toUpperCase()} until ${expiryDate.toLocaleDateString()}!`,
-      hostel: result.rows[0],
-      expiryDate: expiryDate,
-      daysLeft: 30
-    });
-
-  } catch (err) {
-    console.error('Premium upgrade error:', err);
-    res.status(500).json({ error: 'Failed to upgrade hostel: ' + err.message });
-  }
-});
-
-app.get('/api/premium/stats', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  try {
-    const premiumCount = await pool.query(
-      'SELECT COUNT(*) FROM hostels WHERE is_premium = true AND premium_expiry > NOW()'
-    );
-    const vipCount = await pool.query(
-      'SELECT COUNT(*) FROM hostels WHERE premium_tier = $1 AND premium_expiry > NOW()',
-      ['vip']
-    );
-    const revenue = await pool.query(
-      'SELECT COALESCE(SUM(price), 0) FROM premium_subscriptions WHERE status = $1',
-      ['active']
-    );
-    const expiredCount = await pool.query(
-      'SELECT COUNT(*) FROM hostels WHERE is_premium = true AND premium_expiry < NOW()'
-    );
-
-    res.json({
-      premiumCount: parseInt(premiumCount.rows[0].count),
-      vipCount: parseInt(vipCount.rows[0].count),
-      revenue: parseFloat(revenue.rows[0].sum) || 0,
-      expiredCount: parseInt(expiredCount.rows[0].count)
-    });
-  } catch (err) {
-    console.error('Error fetching premium stats:', err);
-    res.status(500).json({ error: 'Failed to fetch stats' });
-  }
-});
-
-app.get('/api/premium/hostels', authenticate, async (req, res) => {
-  try {
-    const result = await pool.query(
-      `SELECT * FROM hostels 
-       WHERE is_premium = true 
-       ORDER BY premium_tier DESC, premium_expiry ASC`
-    );
-    res.json(result.rows);
-  } catch (err) {
-    console.error('Error fetching premium hostels:', err);
-    res.status(500).json({ error: 'Failed to fetch premium hostels' });
-  }
-});
-
-app.get('/api/premium/status/:hostelId', authenticate, async (req, res) => {
-  const { hostelId } = req.params;
-
-  try {
-    const result = await pool.query(
-      `SELECT is_premium, premium_tier, premium_expiry FROM hostels WHERE id = $1`,
-      [hostelId]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Hostel not found' });
-    }
-
-    const hostel = result.rows[0];
-    const now = new Date();
-    const expiry = hostel.premium_expiry ? new Date(hostel.premium_expiry) : null;
-    const isActive = hostel.is_premium && expiry && expiry > now;
-    const daysLeft = isActive ? Math.ceil((expiry - now) / (1000 * 60 * 60 * 24)) : 0;
-
-    res.json({
-      isPremium: isActive,
-      tier: isActive ? hostel.premium_tier : 'free',
-      expiryDate: hostel.premium_expiry,
-      daysLeft: daysLeft,
-      isExpired: !isActive && hostel.is_premium
-    });
-
-  } catch (err) {
-    console.error('Error checking premium status:', err);
-    res.status(500).json({ error: 'Failed to check premium status' });
-  }
-});
-
-app.get('/api/premium/expiring', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-
-  try {
-    const result = await pool.query(
-      `SELECT h.*, u.email, u.full_name 
-       FROM hostels h
-       JOIN users u ON h.owner_id = u.id
-       WHERE h.is_premium = true 
-         AND h.premium_expiry IS NOT NULL
-         AND h.premium_expiry BETWEEN NOW() AND NOW() + INTERVAL '7 days'
-       ORDER BY h.premium_expiry ASC`
-    );
-    res.json(result.rows);
-  } catch (err) {
-    console.error('Error fetching expiring premium hostels:', err);
-    res.status(500).json({ error: 'Failed to fetch expiring hostels' });
-  }
-});
-
-// ============ ROOM MANAGEMENT ROUTES ============
-
-app.get('/api/admin/hostels/:id/rooms', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin' && req.user.role !== 'owner') {
-    return res.status(403).json({ error: 'Only admins and owners can manage rooms' });
-  }
-
-  const { id } = req.params;
-  try {
-    const result = await pool.query(
-      `SELECT * FROM rooms WHERE hostel_id = $1 ORDER BY created_at DESC`,
-      [id]
-    );
-    res.json(result.rows);
-  } catch (err) {
-    console.error('Error fetching rooms:', err);
-    res.status(500).json({ error: 'Failed to fetch rooms' });
-  }
-});
-
-app.post('/api/admin/hostels/:id/rooms', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin' && req.user.role !== 'owner') {
-    return res.status(403).json({ error: 'Only admins and owners can manage rooms' });
-  }
-
-  const { id } = req.params;
-  const { name, type, price, capacity, available, total_rooms, description, amenities, images } = req.body;
-
-  try {
-    const hostel = await pool.query('SELECT owner_id FROM hostels WHERE id = $1', [id]);
-    if (hostel.rows.length === 0) {
-      return res.status(404).json({ error: 'Hostel not found' });
-    }
-
-    if (hostel.rows[0].owner_id !== req.user.id && req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Not authorized' });
-    }
-
-    const result = await pool.query(
-      `INSERT INTO rooms (hostel_id, name, type, price, capacity, available, total_rooms, description, amenities, images)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       RETURNING *`,
-      [id, name, type, parseFloat(price), parseInt(capacity), parseInt(available), parseInt(total_rooms), description, amenities || [], images || []]
-    );
-
-    res.status(201).json({
-      message: 'Room added successfully!',
-      room: result.rows[0]
-    });
-  } catch (err) {
-    console.error('Error adding room:', err);
-    res.status(500).json({ error: 'Failed to add room' });
-  }
-});
-
-app.put('/api/admin/rooms/:id', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin' && req.user.role !== 'owner') {
-    return res.status(403).json({ error: 'Only admins and owners can manage rooms' });
-  }
-
-  const { id } = req.params;
-  const { name, type, price, capacity, available, total_rooms, description, amenities, images } = req.body;
-
-  try {
-    const room = await pool.query('SELECT hostel_id FROM rooms WHERE id = $1', [id]);
-    if (room.rows.length === 0) {
-      return res.status(404).json({ error: 'Room not found' });
-    }
-
-    const hostel = await pool.query('SELECT owner_id FROM hostels WHERE id = $1', [room.rows[0].hostel_id]);
-    if (hostel.rows[0].owner_id !== req.user.id && req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Not authorized' });
-    }
-
-    const result = await pool.query(
-      `UPDATE rooms 
-       SET name = $1, type = $2, price = $3, capacity = $4, 
-           available = $5, total_rooms = $6, description = $7, 
-           amenities = $8, images = $9
-       WHERE id = $10
-       RETURNING *`,
-      [name, type, parseFloat(price), parseInt(capacity), 
-       parseInt(available), parseInt(total_rooms), description, 
-       amenities || [], images || [], id]
-    );
-
-    res.json({
-      message: 'Room updated successfully!',
-      room: result.rows[0]
-    });
-  } catch (err) {
-    console.error('Error updating room:', err);
-    res.status(500).json({ error: 'Failed to update room' });
-  }
-});
-
-app.delete('/api/admin/rooms/:id', authenticate, async (req, res) => {
-  if (req.user.role !== 'admin' && req.user.role !== 'owner') {
-    return res.status(403).json({ error: 'Only admins and owners can manage rooms' });
-  }
-
-  const { id } = req.params;
-
-  try {
-    const room = await pool.query('SELECT hostel_id FROM rooms WHERE id = $1', [id]);
-    if (room.rows.length === 0) {
-      return res.status(404).json({ error: 'Room not found' });
-    }
-
-    const hostel = await pool.query('SELECT owner_id FROM hostels WHERE id = $1', [room.rows[0].hostel_id]);
-    if (hostel.rows[0].owner_id !== req.user.id && req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Not authorized' });
-    }
-
-    await pool.query('DELETE FROM rooms WHERE id = $1', [id]);
-    res.json({ message: 'Room deleted successfully!' });
-  } catch (err) {
-    console.error('Error deleting room:', err);
-    res.status(500).json({ error: 'Failed to delete room' });
-  }
-});
-
-// ============ OTP ROUTES (For EmailJS) ============
-
-// Check if email exists
-app.post('/api/auth/check-email', async (req, res) => {
-  const { email } = req.body;
-  
-  try {
-    const result = await pool.query(
-      'SELECT id, full_name FROM users WHERE email = $1',
-      [email]
-    );
-    
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'No account found with this email' });
-    }
-    
-    res.json({ full_name: result.rows[0].full_name });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to check email' });
-  }
-});
-
-// Store OTP
-app.post('/api/auth/store-otp', async (req, res) => {
-  const { email, otp, expiresAt } = req.body;
-  
-  try {
-    await pool.query(
-      `INSERT INTO otp_store (email, otp, expires_at, created_at)
-       VALUES ($1, $2, $3, NOW())
-       ON CONFLICT (email) DO UPDATE 
-       SET otp = $2, expires_at = $3, created_at = NOW()`,
-      [email, otp, new Date(expiresAt)]
-    );
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to store OTP' });
-  }
-});
-
-// Get user by email
-app.post('/api/auth/get-user', async (req, res) => {
-  const { email } = req.body;
-  
-  try {
-    const result = await pool.query(
-      'SELECT full_name FROM users WHERE email = $1',
-      [email]
-    );
-    res.json({ full_name: result.rows[0]?.full_name || 'User' });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to get user' });
-  }
-});
-
-// Verify OTP
-app.post('/api/auth/verify-otp', async (req, res) => {
-  const { email, code } = req.body;
-  
-  try {
-    const result = await pool.query(
-      'SELECT otp, expires_at FROM otp_store WHERE email = $1',
-      [email]
-    );
-    
-    if (result.rows.length === 0) {
-      return res.status(400).json({ error: 'No OTP found' });
-    }
-    
-    const stored = result.rows[0];
-    const now = new Date();
-    const expiresAt = new Date(stored.expires_at);
-    
-    if (now > expiresAt) {
-      return res.status(400).json({ error: 'OTP has expired' });
-    }
-    
-    if (stored.otp !== code) {
-      return res.status(400).json({ error: 'Invalid OTP' });
-    }
-    
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to verify OTP' });
-  }
-});
-
-// ============ WISHLIST ROUTES ============
-
-app.get('/api/wishlist', authenticate, async (req, res) => {
-  try {
-    const result = await pool.query(
-      `SELECT h.* 
-       FROM wishlist w
-       JOIN hostels h ON w.hostel_id = h.id
-       WHERE w.user_id = $1
-       ORDER BY w.created_at DESC`,
-      [req.user.id]
-    );
-    res.json(result.rows);
-  } catch (err) {
-    console.error('Error fetching wishlist:', err);
-    res.status(500).json({ error: 'Failed to fetch wishlist' });
-  }
-});
-
-app.get('/api/wishlist/check/:hostelId', authenticate, async (req, res) => {
-  const { hostelId } = req.params;
-  try {
-    const result = await pool.query(
-      'SELECT id FROM wishlist WHERE user_id = $1 AND hostel_id = $2',
-      [req.user.id, hostelId]
-    );
-    res.json({ isWishlisted: result.rows.length > 0 });
-  } catch (err) {
-    console.error('Error checking wishlist:', err);
-    res.status(500).json({ error: 'Failed to check wishlist' });
-  }
-});
-
-app.post('/api/wishlist/toggle', authenticate, async (req, res) => {
-  const { hostelId } = req.body;
-  
-  if (!hostelId) {
-    return res.status(400).json({ error: 'Hostel ID is required' });
-  }
-
-  try {
-    const check = await pool.query(
-      'SELECT id FROM wishlist WHERE user_id = $1 AND hostel_id = $2',
-      [req.user.id, hostelId]
-    );
-
-    if (check.rows.length > 0) {
-      await pool.query(
-        'DELETE FROM wishlist WHERE user_id = $1 AND hostel_id = $2',
-        [req.user.id, hostelId]
-      );
-      return res.json({ isWishlisted: false, message: 'Removed from wishlist' });
-    } else {
-      await pool.query(
-        'INSERT INTO wishlist (user_id, hostel_id) VALUES ($1, $2)',
-        [req.user.id, hostelId]
-      );
-      return res.json({ isWishlisted: true, message: 'Added to wishlist' });
-    }
-  } catch (err) {
-    console.error('Error toggling wishlist:', err);
-    res.status(500).json({ error: 'Failed to toggle wishlist' });
-  }
-});
-
-app.post('/api/wishlist/remove', authenticate, async (req, res) => {
-  const { hostelId } = req.body;
-  
-  try {
-    await pool.query(
-      'DELETE FROM wishlist WHERE user_id = $1 AND hostel_id = $2',
-      [req.user.id, hostelId]
-    );
-    res.json({ message: 'Removed from wishlist' });
-  } catch (err) {
-    console.error('Error removing from wishlist:', err);
-    res.status(500).json({ error: 'Failed to remove from wishlist' });
-  }
-});
-
-// ============ SOCKET.IO CHAT ============
-
-const onlineUsers = new Map();
-const supportUsers = new Map();
-
-io.on('connection', (socket) => {
-  console.log('User connected:', socket.id);
-
-  socket.on('user-join', (userId) => {
-    if (userId) {
-      const id = parseInt(userId);
-      if (!isNaN(id)) {
-        onlineUsers.set(id, socket.id);
-        io.emit('online-users', Array.from(onlineUsers.keys()));
-        console.log('User', id, 'is online');
-      }
-    }
-  });
-
-  socket.on('support-join', (userId) => {
-    if (userId) {
-      supportUsers.set(userId, socket.id);
-      io.emit('support-online-status', true);
-      console.log('Support user', userId, 'joined');
-    }
-  });
-
-  socket.on('send-support-message', async (data) => {
-    const { senderId, senderName, message, isSupport } = data;
-    
-    console.log('Support message from', senderName, ':', message);
-
-    try {
-      await pool.query(
-        `INSERT INTO support_messages (user_id, sender_name, message, is_support, created_at)
-         VALUES ($1, $2, $3, $4, NOW())`,
-        [senderId === 'guest' ? null : parseInt(senderId), senderName, message, isSupport || false]
-      );
-    } catch (err) {
-      console.error('Error saving support message:', err);
-    }
-
-    io.emit('receive-support-message', {
-      senderId,
-      senderName,
-      message,
-      isSupport: isSupport || false,
-      timestamp: new Date().toISOString()
-    });
-  });
-
-  socket.on('support-typing', (data) => {
-    const { senderName, isSupport } = data;
-    io.emit('support-typing', { senderName, isSupport });
-  });
-
-  socket.on('support-stopped-typing', () => {
-    io.emit('support-stopped-typing');
-  });
-
-  socket.on('send-message', async (data) => {
-    const { senderId, receiverId, message, senderName } = data;
-    
-    if (!senderId || !receiverId || !message) {
-      console.log('Missing fields');
-      return;
-    }
-
-    const sender = parseInt(senderId);
-    const receiver = parseInt(receiverId);
-    
-    if (isNaN(sender) || isNaN(receiver)) {
-      console.log('Invalid IDs');
-      return;
-    }
-
-    try {
-      await pool.query(
-        `INSERT INTO messages (sender_id, receiver_id, message, created_at)
-         VALUES ($1, $2, $3, NOW())`,
-        [sender, receiver, message]
-      );
-    } catch (err) {
-      console.error('Error saving message:', err);
-    }
-    
-    const receiverSocketId = onlineUsers.get(receiver);
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit('receive-message', {
-        senderId: sender,
-        senderName,
-        message,
-        timestamp: new Date().toISOString()
-      });
-    }
-  });
-
-  socket.on('typing', (data) => {
-    const { receiverId, senderName } = data;
-    if (receiverId) {
-      const receiver = parseInt(receiverId);
-      if (!isNaN(receiver)) {
-        const receiverSocketId = onlineUsers.get(receiver);
-        if (receiverSocketId) {
-          io.to(receiverSocketId).emit('user-typing', { senderName });
-        }
-      }
-    }
-  });
-
-  socket.on('stop-typing', (data) => {
-    const { receiverId } = data;
-    if (receiverId) {
-      const receiver = parseInt(receiverId);
-      if (!isNaN(receiver)) {
-        const receiverSocketId = onlineUsers.get(receiver);
-        if (receiverSocketId) {
-          io.to(receiverSocketId).emit('user-stopped-typing');
-        }
-      }
-    }
-  });
-
-  socket.on('get-chat-history', async (data) => {
-    const { userId, otherUserId } = data;
-    if (!userId || !otherUserId) return;
-    
-    const user = parseInt(userId);
-    const other = parseInt(otherUserId);
-    
-    if (isNaN(user) || isNaN(other)) return;
-
-    try {
-      const result = await pool.query(
-        `SELECT * FROM messages 
-         WHERE (sender_id = $1 AND receiver_id = $2) 
-            OR (sender_id = $2 AND receiver_id = $1)
-         ORDER BY created_at ASC
-         LIMIT 100`,
-        [user, other]
-      );
-      socket.emit('chat-history', result.rows);
-    } catch (err) {
-      console.error('Error fetching chat history:', err);
-    }
-  });
-
-  socket.on('disconnect', () => {
-    for (const [userId, socketId] of onlineUsers.entries()) {
-      if (socketId === socket.id) {
-        onlineUsers.delete(userId);
-        io.emit('online-users', Array.from(onlineUsers.keys()));
-        break;
-      }
-    }
-    
-    for (const [userId, socketId] of supportUsers.entries()) {
-      if (socketId === socket.id) {
-        supportUsers.delete(userId);
-        io.emit('support-online-status', supportUsers.size > 0);
-        break;
-      }
-    }
-    console.log('User disconnected');
-  });
-});
-
-// ============ ERROR HANDLING ============
-app.use((err, req, res, next) => {
-  console.error('Error:', err);
-  res.status(500).json({ error: 'Internal server error' });
-});
-
-// ============ START SERVER ============
+// ============ SERVER START ============
 server.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
-  console.log(`Health check: http://localhost:${PORT}/api/health`);
-  console.log(`Hostels: http://localhost:${PORT}/api/hostels`);
-  console.log(`Users: http://localhost:${PORT}/api/users`);
-  console.log(`Auth: http://localhost:${PORT}/api/auth`);
-  console.log(`Bookings: http://localhost:${PORT}/api/my-bookings`);
-  console.log(`Admin booking management enabled`);
-  console.log(`Image upload enabled`);
-  console.log(`Chat enabled`);
-  console.log(`SMS notifications enabled (MNotify)`);
-  console.log(`✅ Owner info endpoints enabled`);
+  console.log(`Server running on port ${PORT}`);
 });
+
+module.exports = { app, io };
