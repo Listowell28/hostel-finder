@@ -1117,6 +1117,101 @@ app.put('/api/bookings/:id/cancel', authenticate, async (req, res) => {
   }
 });
 
+// ============ WISHLIST ROUTES ============
+app.get('/api/wishlist/check/:hostelId', authenticate, async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM wishlists WHERE user_id = $1 AND hostel_id = $2',
+      [req.user.id, req.params.hostelId]
+    );
+    res.json({ isWishlisted: result.rows.length > 0 });
+  } catch (err) {
+    console.error('Wishlist check error:', err);
+    res.status(500).json({ error: 'Failed to check wishlist' });
+  }
+});
+
+app.post('/api/wishlist/toggle', authenticate, async (req, res) => {
+  const { hostelId } = req.body;
+  try {
+    const existing = await pool.query(
+      'SELECT * FROM wishlists WHERE user_id = $1 AND hostel_id = $2',
+      [req.user.id, hostelId]
+    );
+
+    if (existing.rows.length > 0) {
+      await pool.query('DELETE FROM wishlists WHERE user_id = $1 AND hostel_id = $2', [req.user.id, hostelId]);
+      res.json({ isWishlisted: false });
+    } else {
+      await pool.query('INSERT INTO wishlists (user_id, hostel_id) VALUES ($1, $2)', [req.user.id, hostelId]);
+      res.json({ isWishlisted: true });
+    }
+  } catch (err) {
+    console.error('Wishlist toggle error:', err);
+    res.status(500).json({ error: 'Failed to toggle wishlist' });
+  }
+});
+
+app.get('/api/wishlist', authenticate, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT h.* FROM hostels h
+       JOIN wishlists w ON h.id = w.hostel_id
+       WHERE w.user_id = $1 ORDER BY w.created_at DESC`,
+      [req.user.id]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Wishlist fetch error:', err);
+    res.status(500).json({ error: 'Failed to fetch wishlist' });
+  }
+});
+
+// ============ AD ROUTES ============
+app.get('/api/ads', async (req, res) => {
+  const { position } = req.query;
+  try {
+    let query = 'SELECT * FROM ads WHERE is_active = true';
+    let params = [];
+    
+    if (position) {
+      query += ' AND position = $1';
+      params.push(position);
+    }
+    
+    query += ' ORDER BY created_at DESC LIMIT 1';
+    
+    const result = await pool.query(query, params);
+    res.json(result.rows[0] || null);
+  } catch (err) {
+    console.error('Ad fetch error:', err);
+    res.status(500).json({ error: 'Failed to fetch ads' });
+  }
+});
+
+// ============ ADMIN DASHBOARD STATS ============
+app.get('/api/admin/stats', authenticate, async (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+  try {
+    const usersCount = await pool.query('SELECT COUNT(*) FROM users');
+    const hostelsCount = await pool.query('SELECT COUNT(*) FROM hostels');
+    const bookingsCount = await pool.query('SELECT COUNT(*) FROM bookings');
+    const revenue = await pool.query('SELECT SUM(total_price) FROM bookings WHERE status = $1', ['confirmed']);
+
+    res.json({
+      totalUsers: parseInt(usersCount.rows[0].count),
+      totalHostels: parseInt(hostelsCount.rows[0].count),
+      totalBookings: parseInt(bookingsCount.rows[0].count),
+      totalRevenue: parseFloat(revenue.rows[0].sum) || 0
+    });
+  } catch (err) {
+    console.error('Admin stats error:', err);
+    res.status(500).json({ error: 'Failed to fetch stats' });
+  }
+});
+
 // ============ REVIEW ROUTES ============
 
 app.get('/api/hostels/:id/reviews', async (req, res) => {

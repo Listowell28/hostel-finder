@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { BrowserRouter, Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { SignIn, SignUp, useUser, useAuth, useClerk } from "@clerk/clerk-react";
+import { SignIn, SignUp, useUser, useAuth, useClerk } from "@clerk/react";
 import ModernHeader from './components/ModernHeader';
 import MobileSidebar from './components/MobileSidebar';
 import CategoryFilter from './components/CategoryFilter';

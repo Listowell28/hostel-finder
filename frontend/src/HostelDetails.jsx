@@ -28,9 +28,17 @@ import {
   ArrowForward as ArrowForwardIcon
 } from '@mui/icons-material';
 import ImageGallery from './ImageGallery';
-import Reviews from './reviews.jsx';
+import Reviews from './reviews';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+
+// ✅ Normalize image URLs (relative /uploads/... → absolute)
+const resolveImageUrl = (img) => {
+  if (!img) return '';
+  if (img.startsWith('http')) return img;
+  if (img.startsWith('/uploads')) return `${API_URL}${img}`;
+  return img;
+};
 
 function HostelDetails() {
   const { id } = useParams();
@@ -64,10 +72,11 @@ function HostelDetails() {
   useEffect(() => {
     const storedUser = localStorage.getItem('user');
     if (storedUser) {
-      setUser(JSON.parse(storedUser));
+      try { setUser(JSON.parse(storedUser)); } catch (e) { setUser(null); }
     }
     fetchHostelDetails();
     fetchRooms();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   const fetchHostelDetails = async () => {
@@ -88,8 +97,8 @@ function HostelDetails() {
       const res = await fetch(`${API_URL}/api/hostels/${id}/rooms`);
       if (!res.ok) throw new Error('No rooms found');
       const data = await res.json();
-      setRooms(data);
-      if (data.length > 0) {
+      setRooms(Array.isArray(data) ? data : []);
+      if (Array.isArray(data) && data.length > 0) {
         setSelectedPrice(getRoomPrice('1 in a room', data[0]));
         setSelectedRoomId(data[0].id);
       }
@@ -171,6 +180,17 @@ function HostelDetails() {
 
     if (!roomType) {
       setBookingError('Please select a room type');
+      return;
+    }
+
+    if (!hostel?.id) {
+      setBookingError('Hostel information missing');
+      return;
+    }
+
+    // If a room exists, room_id must be set
+    if (rooms.length > 0 && !selectedRoomId) {
+      setBookingError('Please select a room');
       return;
     }
 
@@ -289,6 +309,25 @@ function HostelDetails() {
     setGalleryOpen(true);
   };
 
+  // ✅ Share button (was dead before)
+  const handleShare = async () => {
+    const shareData = {
+      title: hostel?.name || 'HostelFinder',
+      text: `Check out ${hostel?.name} on HostelFinder`,
+      url: window.location.href
+    };
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+      } else {
+        await navigator.clipboard.writeText(window.location.href);
+        alert('Link copied to clipboard!');
+      }
+    } catch (err) {
+      // user cancelled — no-op
+    }
+  };
+
   const getAmenityIcon = (amenity) => {
     const icons = {
       'WiFi': <WifiIcon />,
@@ -346,7 +385,7 @@ function HostelDetails() {
   }
 
   // ✅ Calculate lowest room price to display in the header
-  let startingPrice = hostel.price_per_year;
+  let startingPrice = parseFloat(hostel.price_per_year) || 0;
   if (rooms.length > 0) {
     const p1 = getRoomPrice('1 in a room', rooms[0]);
     const p2 = getRoomPrice('2 in a room', rooms[0]);
@@ -373,7 +412,7 @@ function HostelDetails() {
           <IconButton onClick={() => navigate(-1)} sx={{ color: 'white' }}>
             <ArrowBackIcon />
           </IconButton>
-          <IconButton sx={{ color: 'white' }}>
+          <IconButton onClick={handleShare} sx={{ color: 'white' }}>
             <ShareIcon />
           </IconButton>
         </Box>
@@ -500,7 +539,7 @@ function HostelDetails() {
           </Box>
         </Paper>
 
-        {/* ✅ NEW: MEET THE OWNER CARD */}
+        {/* ✅ MEET THE OWNER CARD */}
         {hostel.owner_name && (
           <Paper sx={{ p: 3, borderRadius: 3, mb: 3 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2, flexWrap: 'wrap', gap: 1 }}>
@@ -620,7 +659,7 @@ function HostelDetails() {
                 <Grid item xs={12} sm={6} md={4} key={room.id}>
                   <Card sx={{ borderRadius: 3, overflow: 'hidden', boxShadow: '0 4px 20px rgba(0,0,0,0.06)', transition: 'all 0.3s ease', '&:hover': { transform: 'translateY(-4px)', boxShadow: '0 12px 40px rgba(0,0,0,0.12)' } }}>
                     {room.images && room.images.length > 0 ? (
-                      <img src={room.images[0]} alt={room.name} style={{ width: '100%', height: 150, objectFit: 'cover' }} />
+                      <img src={resolveImageUrl(room.images[0])} alt={room.name} style={{ width: '100%', height: 150, objectFit: 'cover' }} />
                     ) : (
                       <Box sx={{ width: '100%', height: 150, bgcolor: '#f0f2f5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <BedIcon sx={{ fontSize: 48, color: '#8892b0' }} />
@@ -730,39 +769,33 @@ function HostelDetails() {
 
           {hostel.images && hostel.images.length > 0 ? (
             <ImageList cols={isMobile ? 2 : 3} rowHeight={180} gap={12} sx={{ borderRadius: 3, overflow: 'hidden' }}>
-              {hostel.images.map((image, index) => {
-                const imageUrl = image && image.startsWith('/uploads')
-                  ? `${API_URL}${image}`
-                  : image;
-
-                return (
-                  <ImageListItem
-                    key={index}
-                    onClick={() => handleImageClick(index)}
-                    sx={{
-                      cursor: 'pointer',
-                      overflow: 'hidden',
-                      borderRadius: 2,
-                      transition: 'transform 0.3s ease',
-                      '&:hover': {
-                        transform: 'scale(1.05)',
-                        zIndex: 1,
-                        boxShadow: '0 8px 30px rgba(0,0,0,0.2)'
-                      }
+              {hostel.images.map((image, index) => (
+                <ImageListItem
+                  key={index}
+                  onClick={() => handleImageClick(index)}
+                  sx={{
+                    cursor: 'pointer',
+                    overflow: 'hidden',
+                    borderRadius: 2,
+                    transition: 'transform 0.3s ease',
+                    '&:hover': {
+                      transform: 'scale(1.05)',
+                      zIndex: 1,
+                      boxShadow: '0 8px 30px rgba(0,0,0,0.2)'
+                    }
+                  }}
+                >
+                  <img
+                    src={resolveImageUrl(image)}
+                    alt={`${hostel.name} ${index + 1}`}
+                    style={{ width: '100%', height: 180, objectFit: 'cover' }}
+                    loading="lazy"
+                    onError={(e) => {
+                      e.target.src = 'https://placehold.co/600x400/e94560/white?text=No+Image';
                     }}
-                  >
-                    <img
-                      src={imageUrl}
-                      alt={`${hostel.name} ${index + 1}`}
-                      style={{ width: '100%', height: 180, objectFit: 'cover' }}
-                      loading="lazy"
-                      onError={(e) => {
-                        e.target.src = 'https://placehold.co/600x400/e94560/white?text=No+Image';
-                      }}
-                    />
-                  </ImageListItem>
-                );
-              })}
+                  />
+                </ImageListItem>
+              ))}
             </ImageList>
           ) : (
             <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
@@ -889,50 +922,60 @@ function HostelDetails() {
                 Select Room Type
               </Typography>
 
-              <Grid container spacing={2}>
-                {['1 in a room', '2 in a room', '3 in a room'].map((type) => {
-                  const price = getRoomPrice(type, rooms[0]);
-                  return (
-                    <Grid item xs={12} sm={4} key={type}>
-                      <Card
-                        onClick={() => {
-                          setRoomType(type);
-                          setSelectedPrice(price);
-                          if (rooms[0]) setSelectedRoomId(rooms[0].id);
-                        }}
-                        sx={{
-                          cursor: 'pointer',
-                          border: roomType === type ? '2px solid #e94560' : '1px solid #ddd',
-                          borderRadius: 2,
-                          p: 2,
-                          textAlign: 'center',
-                          transition: 'all 0.3s ease',
-                          bgcolor: roomType === type ? 'rgba(233,69,96,0.05)' : 'white',
-                          '&:hover': {
-                            borderColor: '#e94560',
-                            transform: 'scale(1.02)'
-                          }
-                        }}
-                      >
-                        <Typography variant="h5" sx={{ fontWeight: 700, color: '#e94560' }}>
-                          {type === '1 in a room' ? '🛏️' : type === '2 in a room' ? '🛏️🛏️' : '🛏️🛏️🛏️'}
-                        </Typography>
-                        <Typography variant="caption" sx={{ fontWeight: 600 }}>
-                          {type}
-                        </Typography>
-                        <Typography variant="h6" sx={{ color: '#e94560', fontWeight: 700 }}>
-                          GH₵{price} / year
-                        </Typography>
-                        {roomType === type && (
-                          <Typography variant="caption" sx={{ color: '#e94560', display: 'block' }}>
-                            Selected
+              {rooms.length === 0 ? (
+                <Alert severity="info">
+                  No rooms have been added to this hostel yet.
+                </Alert>
+              ) : (
+                <Grid container spacing={2}>
+                  {['1 in a room', '2 in a room', '3 in a room'].map((type) => {
+                    // ✅ Guarded: rooms[0] may be undefined
+                    const price = getRoomPrice(type, rooms[0]);
+                    const disabled = price <= 0;
+                    return (
+                      <Grid item xs={12} sm={4} key={type}>
+                        <Card
+                          onClick={() => {
+                            if (disabled) return;
+                            setRoomType(type);
+                            setSelectedPrice(price);
+                            if (rooms[0]) setSelectedRoomId(rooms[0].id);
+                          }}
+                          sx={{
+                            cursor: disabled ? 'not-allowed' : 'pointer',
+                            opacity: disabled ? 0.5 : 1,
+                            border: roomType === type ? '2px solid #e94560' : '1px solid #ddd',
+                            borderRadius: 2,
+                            p: 2,
+                            textAlign: 'center',
+                            transition: 'all 0.3s ease',
+                            bgcolor: roomType === type ? 'rgba(233,69,96,0.05)' : 'white',
+                            '&:hover': disabled ? {} : {
+                              borderColor: '#e94560',
+                              transform: 'scale(1.02)'
+                            }
+                          }}
+                        >
+                          <Typography variant="h5" sx={{ fontWeight: 700, color: '#e94560' }}>
+                            {type === '1 in a room' ? '🛏️' : type === '2 in a room' ? '🛏️🛏️' : '🛏️🛏️🛏️'}
                           </Typography>
-                        )}
-                      </Card>
-                    </Grid>
-                  );
-                })}
-              </Grid>
+                          <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                            {type}
+                          </Typography>
+                          <Typography variant="h6" sx={{ color: '#e94560', fontWeight: 700 }}>
+                            {disabled ? 'N/A' : `GH₵${price} / year`}
+                          </Typography>
+                          {roomType === type && !disabled && (
+                            <Typography variant="caption" sx={{ color: '#e94560', display: 'block' }}>
+                              Selected
+                            </Typography>
+                          )}
+                        </Card>
+                      </Grid>
+                    );
+                  })}
+                </Grid>
+              )}
             </Box>
           </Box>
         </DialogContent>
@@ -950,7 +993,7 @@ function HostelDetails() {
           <Button
             variant="contained"
             onClick={handleConfirmBooking}
-            disabled={bookingLoading || !phoneNumber || !roomType}
+            disabled={bookingLoading || !phoneNumber || !roomType || rooms.length === 0}
             sx={{
               background: 'linear-gradient(135deg, #e94560, #c73652)',
               borderRadius: 50,
@@ -967,9 +1010,7 @@ function HostelDetails() {
       {/* Image Gallery */}
       {hostel.images && hostel.images.length > 0 && (
         <ImageGallery
-          images={hostel.images.map(img =>
-            img && img.startsWith('/uploads') ? `${API_URL}${img}` : img
-          )}
+          images={hostel.images.map(resolveImageUrl)}
           open={galleryOpen}
           onClose={() => setGalleryOpen(false)}
           hostelName={hostel.name}
