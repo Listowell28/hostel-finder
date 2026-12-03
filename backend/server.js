@@ -1382,6 +1382,29 @@ app.get('/api/admin/hostels', authenticate, async (req, res) => {
   }
 });
 
+// ============ ADMIN: GET ALL BOOKINGS ============
+app.get('/api/admin/bookings', authenticate, async (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+  try {
+    const result = await pool.query(`
+      SELECT b.*, 
+             h.name as hostel_name,
+             u.full_name as user_name,
+             u.email as user_email
+      FROM bookings b
+      LEFT JOIN hostels h ON b.hostel_id = h.id
+      LEFT JOIN users u ON b.user_id = u.id
+      ORDER BY b.created_at DESC
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Admin bookings error:', err);
+    res.status(500).json({ error: 'Failed to fetch bookings' });
+  }
+});
+
 // ============ ERROR HANDLING ============
 app.use((err, req, res, next) => {
   console.error('Error:', err);
