@@ -1198,17 +1198,41 @@ app.get('/api/admin/stats', authenticate, async (req, res) => {
     const usersCount = await pool.query('SELECT COUNT(*) FROM users');
     const hostelsCount = await pool.query('SELECT COUNT(*) FROM hostels');
     const bookingsCount = await pool.query('SELECT COUNT(*) FROM bookings');
-    const revenue = await pool.query('SELECT SUM(total_price) FROM bookings WHERE status = $1', ['confirmed']);
+    
+    // Safe fallback for totalRevenue
+    let totalRevenue = 0;
+    try {
+      const revenue = await pool.query('SELECT SUM(total_price) FROM bookings WHERE status = $1', ['confirmed']);
+      totalRevenue = parseFloat(revenue.rows[0].sum) || 0;
+    } catch (e) {
+      console.log('total_price column might be missing, defaulting revenue to 0');
+    }
 
     res.json({
       totalUsers: parseInt(usersCount.rows[0].count),
       totalHostels: parseInt(hostelsCount.rows[0].count),
       totalBookings: parseInt(bookingsCount.rows[0].count),
-      totalRevenue: parseFloat(revenue.rows[0].sum) || 0
+      totalRevenue: totalRevenue
     });
   } catch (err) {
     console.error('Admin stats error:', err);
     res.status(500).json({ error: 'Failed to fetch stats' });
+  }
+});
+
+// ============ ADMIN: GET ALL USERS ============
+app.get('/api/admin/users', authenticate, async (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+  try {
+    const result = await pool.query(
+      'SELECT id, email, full_name, role, phone, created_at FROM users ORDER BY created_at DESC'
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Admin users error:', err);
+    res.status(500).json({ error: 'Failed to fetch users' });
   }
 });
 
@@ -1339,9 +1363,18 @@ app.delete('/api/reviews/:id', authenticate, async (req, res) => {
   }
 });
 
-// ============ SERVER START ============
-server.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+// ============ ERROR HANDLING ============
+app.use((err, req, res, next) => {
+  console.error('Error:', err);
+  res.status(500).json({ error: 'Internal server error' });
 });
 
-module.exports = { app, io };
+// ============ START SERVER ============
+server.listen(PORT, () => {
+  console.log(`Server running on http://localhost:${PORT}`);
+  console.log(`Health check: http://localhost:${PORT}/api/health`);
+  console.log(`Hostels: http://localhost:${PORT}/api/hostels`);
+  console.log(`Users: http://localhost:${PORT}/api/users`);
+  console.log(`Auth: http://localhost:${PORT}/api/auth`);
+  console.log(`Bookings: http://localhost:${PORT}/api/my-bookings`);
+});
