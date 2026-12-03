@@ -1363,6 +1363,25 @@ app.delete('/api/reviews/:id', authenticate, async (req, res) => {
   }
 });
 
+// ============ ADMIN: GET ALL HOSTELS ============
+app.get('/api/admin/hostels', authenticate, async (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+  try {
+    const result = await pool.query(`
+      SELECT h.*, u.full_name as owner_name, u.email as owner_email
+      FROM hostels h
+      LEFT JOIN users u ON h.owner_id = u.id
+      ORDER BY h.id DESC
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Admin hostels error:', err);
+    res.status(500).json({ error: 'Failed to fetch hostels' });
+  }
+});
+
 // ============ ERROR HANDLING ============
 app.use((err, req, res, next) => {
   console.error('Error:', err);
