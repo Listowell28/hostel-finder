@@ -55,7 +55,12 @@ function AdminDashboard() {
       const statsRes = await fetch(`${API_URL}/api/admin/stats`, { headers: { 'Authorization': `Bearer ${token}` } });
       if (!statsRes.ok) throw new Error('Failed to fetch stats');
       const statsData = await statsRes.json();
-      setStats(statsData);
+      setStats({
+  totalUsers: statsData?.totalUsers || 0,
+  totalHostels: statsData?.totalHostels || 0,
+  totalBookings: statsData?.totalBookings || 0,
+  totalRevenue: statsData?.totalRevenue || 0
+});
 
       const usersRes = await fetch(`${API_URL}/api/admin/users`, { headers: { 'Authorization': `Bearer ${token}` } });
       if (!usersRes.ok) throw new Error('Failed to fetch users');
