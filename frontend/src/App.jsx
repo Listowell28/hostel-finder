@@ -1122,9 +1122,7 @@ function HomePage() {
             Passionate developer dedicated to creating innovative solutions. Built this platform to help students in Kumasi find comfortable and affordable accommodation easily.
           </Typography>
           <Box sx={{ display: 'flex', justifyContent: 'center', gap: 3, flexWrap: 'wrap' }}>
-            <a href="https://github.com/listowell28" target="_blank" rel="noopener noreferrer" style={{ color: '#8892b0', textDecoration: 'none', fontSize: '13px' }}>GitHub</a>
             <a href="mailto:alistowell28@gmail.com" style={{ color: '#8892b0', textDecoration: 'none', fontSize: '13px' }}>Email</a>
-            <a href="https://linkedin.com/in/listowell28" target="_blank" rel="noopener noreferrer" style={{ color: '#8892b0', textDecoration: 'none', fontSize: '13px' }}>LinkedIn</a>
           </Box>
         </Box>
       )}
@@ -1138,13 +1136,14 @@ function HomePage() {
     return <LoadingScreen />;
   }
 
-  // ============================================
+    // ============================================
   // RENDER - MOBILE VIEW with PULL TO REFRESH
   // ============================================
   if (isMobile) {
     return (
       <PullToRefresh onRefresh={handlePullRefresh} loading={refreshing}>
         <Box sx={{ minHeight: '100vh', bgcolor: darkMode ? '#121212' : '#f5f7fa', pb: 8 }}>
+          {/* ✅ ModernHeader will now be a clean top bar without the hero image */}
           <ModernHeader
             user={user}
             onMenuClick={() => setSidebarOpen(true)}
@@ -1275,9 +1274,21 @@ function HomePage() {
                 icon={<SupportAgentIcon />}
                 sx={{ color: '#8892b0' }}
               />
+              {/* ✅ UPDATED: Profile Icon now shows the user's actual image */}
               <BottomNavigationAction
                 label="Profile"
-                icon={<PersonIcon />}
+                icon={
+                  user ? (
+                    <Avatar 
+                      src={user.avatar || ''} 
+                      sx={{ width: 24, height: 24, bgcolor: '#e94560', fontSize: '0.8rem' }}
+                    >
+                      {user.full_name?.charAt(0) || 'U'}
+                    </Avatar>
+                  ) : (
+                    <PersonIcon />
+                  )
+                }
                 sx={{ color: '#8892b0' }}
               />
             </BottomNavigation>
