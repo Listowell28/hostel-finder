@@ -18,7 +18,6 @@ function ModernHeader({ user, onMenuClick, darkMode }) {
     >
       <Toolbar sx={{ justifyContent: 'space-between', minHeight: '64px !important' }}>
         
-        {/* Left: Menu Icon & Logo */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <IconButton edge="start" onClick={onMenuClick} sx={{ color: 'inherit' }}>
             <MenuIcon />
@@ -28,7 +27,6 @@ function ModernHeader({ user, onMenuClick, darkMode }) {
           </Typography>
         </Box>
 
-        {/* Right: User Avatar / Login Button */}
         <Box sx={{ display: 'flex', alignItems: 'center' }}>
           {user ? (
             <Avatar 
