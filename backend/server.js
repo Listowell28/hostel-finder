@@ -596,6 +596,26 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
+// ============ IMAGE UPLOAD ROUTE ============
+app.post('/api/upload/multiple', authenticate, adUpload.array('images', 10), async (req, res) => {
+  try {
+    if (!req.files || req.files.length === 0) {
+      return res.status(400).json({ error: 'No files uploaded' });
+    }
+
+    // Map the uploaded files to their relative URLs
+    const imageUrls = req.files.map(file => `/uploads/ads/${file.filename}`);
+
+    res.json({
+      success: true,
+      imageUrls: imageUrls
+    });
+  } catch (err) {
+    console.error('Image upload error:', err);
+    res.status(500).json({ error: 'Failed to upload images' });
+  }
+});
+
 // ============ SOCIAL LOGIN ROUTES (legacy) ============
 
 app.get('/api/auth/google',
