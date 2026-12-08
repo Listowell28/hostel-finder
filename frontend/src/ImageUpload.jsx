@@ -91,7 +91,14 @@ function ImageUpload({ onImagesUploaded, existingImages = [], maxImages = 10 }) 
 
       console.log(' Image URLs:', imageUrls);
 
-      const newImages = [...images, ...imageUrls];
+      // ✅ FIXED: Prepend API_URL to the newly uploaded images
+      const formattedImageUrls = imageUrls.map(img => {
+        if (img.startsWith('http://') || img.startsWith('https://')) return img;
+        const cleanPath = img.startsWith('/') ? img : `/${img}`;
+        return `${API_URL}${cleanPath}`;
+      });
+
+      const newImages = [...images, ...formattedImageUrls];
       setImages(newImages);
       setSuccess(`Uploaded ${files.length} image(s)`);
 
