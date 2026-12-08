@@ -1189,6 +1189,7 @@ app.get('/api/ads', async (req, res) => {
   }
 });
 
+
 // ============ ADMIN DASHBOARD STATS ============
 app.get('/api/admin/stats', authenticate, async (req, res) => {
   if (req.user.role !== 'admin') {
