@@ -33,10 +33,18 @@ const {
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Initialize Supabase
+// Initialize Supabase (Safe check)
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const supabase = createClient(supabaseUrl, supabaseKey);
+
+let supabase = null;
+if (supabaseUrl && supabaseKey) {
+  const { createClient } = require('@supabase/supabase-js');
+  supabase = createClient(supabaseUrl, supabaseKey);
+  console.log('✅ Supabase initialized successfully');
+} else {
+  console.error('❌ WARNING: Supabase URL or Key is missing. Image uploads will fail.');
+}
 
 // Initialize SendGrid
 if (process.env.SENDGRID_API_KEY) {
