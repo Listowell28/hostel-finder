@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { BrowserRouter, Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { SignIn, SignUp, useUser, useAuth, useClerk } from "@clerk/react";
+import { SignIn, useUser, useAuth, useClerk, useSignUp } from "@clerk/react"; // ✅ Added useSignUp
 import ModernHeader from './components/ModernHeader';
 import MobileSidebar from './components/MobileSidebar';
 import CategoryFilter from './components/CategoryFilter';
@@ -171,10 +171,117 @@ function ClerkSignInPage() {
   );
 }
 
+// ✅ Custom Sign-Up Page with Phone Number
 function ClerkSignUpPage() {
+  const { isLoaded, signUp, setActive } = useSignUp();
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [pendingVerification, setPendingVerification] = useState(false);
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const navigate = useNavigate();
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!isLoaded) return;
+
+    try {
+      await signUp.create({
+        firstName,
+        lastName,
+        emailAddress: email,
+        password,
+      });
+
+      await signUp.prepareEmailAddressVerification({ strategy: "email_code" });
+      setPendingVerification(true);
+    } catch (err) {
+      setError(err.errors?.[0]?.message || 'Sign up failed');
+    }
+  };
+
+  const handleVerify = async (e) => {
+    e.preventDefault();
+    if (!isLoaded) return;
+
+    try {
+      const completeSignUp = await signUp.attemptEmailAddressVerification({ code });
+      
+      if (completeSignUp.status === 'complete') {
+        await setActive({ session: completeSignUp.createdSessionId });
+        
+        // Save the phone number to the backend database
+        setTimeout(async () => {
+            const token = localStorage.getItem('token');
+            if (token) {
+                await fetch(`${API_URL}/api/users/profile`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: JSON.stringify({ 
+                        full_name: `${firstName} ${lastName}`, 
+                        phone: phoneNumber 
+                    })
+                });
+            }
+            navigate('/'); 
+        }, 1000);
+
+      } else {
+        setError('Verification incomplete');
+      }
+    } catch (err) {
+      setError(err.errors?.[0]?.message || 'Verification failed');
+    }
+  };
+
   return (
-    <Box sx={{ display: 'flex', justifyContent: 'center', pt: 8 }}>
-      <SignUp routing="path" path="/register" signInUrl="/login" />
+    <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '80vh', p: 2 }}>
+      <Paper sx={{ p: 4, maxWidth: 400, width: '100%', borderRadius: 4 }}>
+        <Typography variant="h5" sx={{ fontWeight: 700, mb: 3, textAlign: 'center' }}>
+          Sign Up for HostelFinder
+        </Typography>
+        
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+        {!pendingVerification ? (
+          <form onSubmit={handleSubmit}>
+            <Grid container spacing={2}>
+              <Grid item xs={6}>
+                <TextField fullWidth label="First Name" value={firstName} onChange={(e) => setFirstName(e.target.value)} required />
+              </Grid>
+              <Grid item xs={6}>
+                <TextField fullWidth label="Last Name" value={lastName} onChange={(e) => setLastName(e.target.value)} required />
+              </Grid>
+              <Grid item xs={12}>
+                <TextField fullWidth label="Phone Number" placeholder="0244..." value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} required />
+              </Grid>
+              <Grid item xs={12}>
+                <TextField fullWidth type="email" label="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              </Grid>
+              <Grid item xs={12}>
+                <TextField fullWidth type="password" label="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+              </Grid>
+            </Grid>
+            <Button type="submit" fullWidth variant="contained" sx={{ mt: 3, bgcolor: '#e94560', py: 1.5, fontWeight: 700 }}>
+              Sign Up
+            </Button>
+          </form>
+        ) : (
+          <form onSubmit={handleVerify}>
+            <Typography sx={{ mb: 2 }}>We sent a code to your email. Please enter it below.</Typography>
+            <TextField fullWidth label="Verification Code" value={code} onChange={(e) => setCode(e.target.value)} required />
+            <Button type="submit" fullWidth variant="contained" sx={{ mt: 3, bgcolor: '#e94560', py: 1.5, fontWeight: 700 }}>
+              Verify Email
+            </Button>
+          </form>
+        )}
+      </Paper>
     </Box>
   );
 }
@@ -247,14 +354,14 @@ function HomePage() {
         const parsedUser = JSON.parse(storedUser);
         setUser(parsedUser);
 
-        // ✅ Fetch the full profile from the backend to create them in DB if needed
+        // Fetch the full profile from the backend to create them in DB if needed
         try {
           const res = await fetch(`${API_URL}/api/users/profile`, {
             headers: { 'Authorization': `Bearer ${token}` }
           });
           if (res.ok) {
             const dbUser = await res.json();
-            const mergedUser = { ...parsedUser, ...dbUser }; // Merge Clerk avatar with DB data
+            const mergedUser = { ...parsedUser, ...dbUser };
             localStorage.setItem('user', JSON.stringify(mergedUser));
             setUser(mergedUser);
           }
@@ -315,7 +422,8 @@ function HomePage() {
 
   const handleBookNow = (hostel) => {
     setBookingDialog(hostel);
-    setPhoneNumber('');
+    // ✅ Pre-fill the phone number if the user already has one
+    setPhoneNumber(user?.phone || '');
     setRoomType('');
     setGuests(1);
     setBookingError('');
