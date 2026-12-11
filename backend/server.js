@@ -804,6 +804,77 @@ app.get('/api/admin/bookings', authenticate, async (req, res) => {
   } catch (err) { res.status(500).json({ error: 'Failed to fetch bookings' }); }
 });
 
+// ✅ ADDED: ADMIN UPDATE USER ROLE
+app.put('/api/admin/users/:id/role', authenticate, async (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+  const { role } = req.body;
+  const { id } = req.params;
+  
+  try {
+    const result = await pool.query(
+      'UPDATE users SET role = $1 WHERE id = $2 RETURNING id, email, full_name, role',
+      [role, id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    res.json({ message: 'Role updated successfully', user: result.rows[0] });
+  } catch (err) {
+    console.error('Update role error:', err);
+    res.status(500).json({ error: 'Failed to update role' });
+  }
+});
+
+// ✅ ADDED: ADMIN UPDATE BOOKING STATUS (Sends SMS)
+app.put('/api/admin/bookings/:id/status', authenticate, async (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+  const { status } = req.body;
+  const { id } = req.params;
+  
+  try {
+    const result = await pool.query(
+      'UPDATE bookings SET status = $1 WHERE id = $2 RETURNING *',
+      [status, id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Booking not found' });
+    }
+    
+    // ✅ Send SMS notification to the user if confirmed or cancelled
+    if (status === 'confirmed' || status === 'cancelled') {
+      const booking = result.rows[0];
+      const userResult = await pool.query('SELECT phone, full_name FROM users WHERE id = $1', [booking.user_id]);
+      const hostelResult = await pool.query('SELECT name FROM hostels WHERE id = $1', [booking.hostel_id]);
+      
+      if (userResult.rows.length > 0 && userResult.rows[0].phone) {
+        const user = userResult.rows[0];
+        const hostel = hostelResult.rows[0];
+        const bookingData = {
+          hostel_name: hostel?.name || 'Hostel',
+          check_in_date: booking.check_in_date,
+          check_out_date: booking.check_out_date,
+          booking_id: booking.id
+        };
+        
+        if (status === 'confirmed') {
+          sendUserBookingConfirmation(user.phone, bookingData).catch(e => console.error(e));
+        } else {
+          sendUserBookingCancellation(user.phone, bookingData).catch(e => console.error(e));
+        }
+      }
+    }
+    
+    res.json({ message: 'Booking status updated', booking: result.rows[0] });
+  } catch (err) {
+    console.error('Update booking status error:', err);
+    res.status(500).json({ error: 'Failed to update status' });
+  }
+});
+
 // ============ REVIEW ROUTES ============
 app.get('/api/hostels/:id/reviews', async (req, res) => {
   const { id } = req.params;
