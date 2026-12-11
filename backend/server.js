@@ -444,12 +444,13 @@ app.post('/api/upload/multiple', authenticate, adUpload.array('images', 10), asy
 
       if (error) throw error;
 
-      // Get the public URL
-      const { data: publicUrlData } = supabase.storage
-        .from('hostel-images')
-        .getPublicUrl(fileName);
+           // Manually construct the public URL to guarantee it's never null
+      // Format: https://[project-id].supabase.co/storage/v1/object/public/[bucket-name]/[file-name]
+      const supabaseUrl = process.env.SUPABASE_URL;
+      const bucketName = 'hostel-images'; // Make sure this matches your Supabase bucket name
+      const publicUrl = `${supabaseUrl}/storage/v1/object/public/${bucketName}/${fileName}`;
 
-      imageUrls.push(publicUrlData.publicUrl);
+      imageUrls.push(publicUrl);
     }
 
     res.json({

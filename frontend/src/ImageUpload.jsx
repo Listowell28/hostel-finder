@@ -91,12 +91,29 @@ function ImageUpload({ onImagesUploaded, existingImages = [], maxImages = 10 }) 
 
       console.log(' Image URLs:', imageUrls);
 
-      // ✅ FIXED: Prepend API_URL to the newly uploaded images
+      // ✅ FIXED: Ensure we only handle valid string URLs
       const formattedImageUrls = imageUrls.map(img => {
-        if (img.startsWith('http://') || img.startsWith('https://')) return img;
-        const cleanPath = img.startsWith('/') ? img : `/${img}`;
+        // If it's null or undefined, return empty string (will be filtered out)
+        if (!img) return '';
+        
+        // If it's an object (like { publicUrl: "..." }), extract the URL
+        const urlString = typeof img === 'object' ? (img.publicUrl || img.url) : img;
+        
+        if (!urlString || typeof urlString !== 'string') return '';
+        
+        // If it's already a full URL, keep it
+        if (urlString.startsWith('http://') || urlString.startsWith('https://')) {
+          return urlString;
+        }
+        
+        // Otherwise, prepend the API_URL
+        const cleanPath = urlString.startsWith('/') ? urlString : `/${urlString}`;
         return `${API_URL}${cleanPath}`;
-      });
+      }).filter(url => url !== ''); // Remove any empty strings
+
+      if (formattedImageUrls.length === 0) {
+        throw new Error('Could not parse image URLs from server');
+      }
 
       const newImages = [...images, ...formattedImageUrls];
       setImages(newImages);
