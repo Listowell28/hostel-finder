@@ -239,10 +239,33 @@ function HomePage() {
   };
 
   useEffect(() => {
-    const loadUser = () => {
+    const loadUser = async () => {
       const storedUser = localStorage.getItem('user');
-      setUser(storedUser ? JSON.parse(storedUser) : null);
+      const token = localStorage.getItem('token');
+      
+      if (storedUser && token) {
+        const parsedUser = JSON.parse(storedUser);
+        setUser(parsedUser);
+
+        // ✅ Fetch the full profile from the backend to create them in DB if needed
+        try {
+          const res = await fetch(`${API_URL}/api/users/profile`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+          if (res.ok) {
+            const dbUser = await res.json();
+            const mergedUser = { ...parsedUser, ...dbUser }; // Merge Clerk avatar with DB data
+            localStorage.setItem('user', JSON.stringify(mergedUser));
+            setUser(mergedUser);
+          }
+        } catch (err) {
+          console.error('Failed to sync with database', err);
+        }
+      } else {
+        setUser(null);
+      }
     };
+    
     loadUser();
     window.addEventListener('clerk-sync', loadUser);
     fetchHostels();
@@ -791,7 +814,7 @@ function HomePage() {
   }
 
   // ============================================
-  // RENDER - MOBILE VIEW (PULL TO REFRESH REMOVED)
+  // RENDER - MOBILE VIEW
   // ============================================
   if (isMobile) {
     return (

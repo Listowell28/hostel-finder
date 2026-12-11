@@ -633,10 +633,28 @@ app.get('/api/users', async (req, res) => {
 
 app.get('/api/users/profile', authenticate, async (req, res) => {
   try {
-    const result = await pool.query(`SELECT id, email, full_name, phone, role, created_at FROM users WHERE id = $1`, [req.user.id]);
-    if (result.rows.length === 0) return res.status(404).json({ error: 'User not found' });
+    // 1. Try to find the user by their Database ID
+    let result = await pool.query(
+      `SELECT id, email, full_name, phone, role, created_at FROM users WHERE id = $1`, 
+      [req.user.id]
+    );
+
+    // 2. If they don't exist, CREATE them right now using their Clerk data
+    if (result.rows.length === 0) {
+      const insert = await pool.query(
+        `INSERT INTO users (clerk_user_id, email, full_name, role)
+         VALUES ($1, $2, $3, 'student')
+         RETURNING id, email, full_name, phone, role, created_at`,
+        [req.user.clerk_user_id || req.auth.userId, req.user.email || '', req.user.full_name || 'User']
+      );
+      result = insert;
+    }
+
     res.json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: 'Failed to fetch profile' }); }
+  } catch (err) { 
+    console.error('Profile error:', err);
+    res.status(500).json({ error: 'Failed to fetch profile' }); 
+  }
 });
 
 app.put('/api/users/profile', authenticate, async (req, res) => {
@@ -647,9 +665,11 @@ app.put('/api/users/profile', authenticate, async (req, res) => {
       [full_name, phone, req.user.id]
     );
     res.json({ message: 'Profile updated successfully', user: result.rows[0] });
-  } catch (err) { res.status(500).json({ error: 'Failed to update profile' }); }
+  } catch (err) { 
+    console.error('Update profile error:', err);
+    res.status(500).json({ error: 'Failed to update profile' }); 
+  }
 });
-
 // ============ BOOKING / MY-BOOKINGS ============
 app.get('/api/my-bookings', authenticate, async (req, res) => {
   try {
