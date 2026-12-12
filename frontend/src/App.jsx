@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { BrowserRouter, Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { SignIn, useUser, useAuth, useClerk, useSignUp } from "@clerk/react"; // ✅ Added useSignUp
+import { SignIn, useUser, useAuth, useClerk, useSignUp } from "@clerk/react";
 import ModernHeader from './components/ModernHeader';
 import MobileSidebar from './components/MobileSidebar';
 import CategoryFilter from './components/CategoryFilter';
@@ -171,12 +171,9 @@ function ClerkSignInPage() {
   );
 }
 
-// ✅ Custom Sign-Up Page with Phone Number
+// ✅ New Custom Sign-Up Page
 function ClerkSignUpPage() {
   const { isLoaded, signUp, setActive } = useSignUp();
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [phoneNumber, setPhoneNumber] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [pendingVerification, setPendingVerification] = useState(false);
@@ -190,8 +187,6 @@ function ClerkSignUpPage() {
 
     try {
       await signUp.create({
-        firstName,
-        lastName,
         emailAddress: email,
         password,
       });
@@ -212,26 +207,8 @@ function ClerkSignUpPage() {
       
       if (completeSignUp.status === 'complete') {
         await setActive({ session: completeSignUp.createdSessionId });
-        
-        // Save the phone number to the backend database
-        setTimeout(async () => {
-            const token = localStorage.getItem('token');
-            if (token) {
-                await fetch(`${API_URL}/api/users/profile`, {
-                    method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${token}`
-                    },
-                    body: JSON.stringify({ 
-                        full_name: `${firstName} ${lastName}`, 
-                        phone: phoneNumber 
-                    })
-                });
-            }
-            navigate('/'); 
-        }, 1000);
-
+        // We don't need to save anything to the DB here. The HomePage will force them to complete their profile.
+        navigate('/'); 
       } else {
         setError('Verification incomplete');
       }
@@ -244,7 +221,7 @@ function ClerkSignUpPage() {
     <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '80vh', p: 2 }}>
       <Paper sx={{ p: 4, maxWidth: 400, width: '100%', borderRadius: 4 }}>
         <Typography variant="h5" sx={{ fontWeight: 700, mb: 3, textAlign: 'center' }}>
-          Sign Up for HostelFinder
+          Create your account
         </Typography>
         
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -252,15 +229,6 @@ function ClerkSignUpPage() {
         {!pendingVerification ? (
           <form onSubmit={handleSubmit}>
             <Grid container spacing={2}>
-              <Grid item xs={6}>
-                <TextField fullWidth label="First Name" value={firstName} onChange={(e) => setFirstName(e.target.value)} required />
-              </Grid>
-              <Grid item xs={6}>
-                <TextField fullWidth label="Last Name" value={lastName} onChange={(e) => setLastName(e.target.value)} required />
-              </Grid>
-              <Grid item xs={12}>
-                <TextField fullWidth label="Phone Number" placeholder="0244..." value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} required />
-              </Grid>
               <Grid item xs={12}>
                 <TextField fullWidth type="email" label="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
               </Grid>
@@ -281,6 +249,107 @@ function ClerkSignUpPage() {
             </Button>
           </form>
         )}
+      </Paper>
+    </Box>
+  );
+}
+
+// ============================================
+// ✅ PROFILE COMPLETION COMPONENT
+// ============================================
+function CompleteProfile({ onComplete }) {
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const { getToken } = useAuth();
+  const { user } = useUser(); 
+
+  useEffect(() => {
+    if (user?.fullName) setFullName(user.fullName);
+  }, [user]);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!phoneNumber) {
+      setError('Phone number is required for booking confirmations.');
+      return;
+    }
+
+    const phoneRegex = /^(0\d{9}|233\d{9})$/;
+    if (!phoneRegex.test(phoneNumber)) {
+      setError('Please enter a valid Ghana phone number (e.g., 0244123456)');
+      return;
+    }
+
+    setLoading(true);
+    setError('');
+
+    try {
+      const token = await getToken();
+      const res = await fetch(`${API_URL}/api/users/profile`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ full_name: fullName, phone: phoneNumber })
+      });
+
+      if (!res.ok) throw new Error('Failed to update profile');
+
+      const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+      localStorage.setItem('user', JSON.stringify({ ...storedUser, full_name: fullName, phone: phoneNumber }));
+      
+      onComplete({ full_name: fullName, phone: phoneNumber });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', bgcolor: '#f5f7fa', p: 2 }}>
+      <Paper sx={{ p: 4, maxWidth: 450, width: '100%', borderRadius: 4 }}>
+        <Typography variant="h5" sx={{ fontWeight: 700, mb: 1, textAlign: 'center', color: '#1a1a2e' }}>
+          Welcome to HostelFinder!
+        </Typography>
+        <Typography variant="body2" sx={{ mb: 3, textAlign: 'center', color: '#8892b0' }}>
+          Please complete your profile so we can send you booking updates via SMS.
+        </Typography>
+
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+        <form onSubmit={handleSubmit}>
+          <TextField 
+            fullWidth 
+            label="Full Name" 
+            value={fullName} 
+            onChange={(e) => setFullName(e.target.value)} 
+            sx={{ mb: 2 }}
+            required 
+          />
+          <TextField 
+            fullWidth 
+            label="Phone Number" 
+            placeholder="0244123456" 
+            value={phoneNumber} 
+            onChange={(e) => setPhoneNumber(e.target.value)} 
+            helperText="Required for booking confirmations and SMS updates"
+            sx={{ mb: 3 }}
+            required 
+          />
+          <Button 
+            type="submit" 
+            fullWidth 
+            variant="contained" 
+            disabled={loading}
+            sx={{ bgcolor: '#e94560', py: 1.5, fontWeight: 700, '&:hover': { bgcolor: '#c73652' } }}
+          >
+            {loading ? 'Saving...' : 'Complete Profile'}
+          </Button>
+        </form>
       </Paper>
     </Box>
   );
@@ -308,6 +377,9 @@ function HomePage() {
 
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [supportOpen, setSupportOpen] = useState(false);
+
+  // ✅ NEW: State to track if the user needs to complete their profile
+  const [needsProfile, setNeedsProfile] = useState(false);
 
   const navigate = useNavigate();
   const theme = useTheme();
@@ -364,6 +436,11 @@ function HomePage() {
             const mergedUser = { ...parsedUser, ...dbUser };
             localStorage.setItem('user', JSON.stringify(mergedUser));
             setUser(mergedUser);
+
+            // ✅ CHECK IF THEY NEED TO COMPLETE PROFILE
+            if (!mergedUser.phone) {
+              setNeedsProfile(true);
+            }
           }
         } catch (err) {
           console.error('Failed to sync with database', err);
@@ -919,6 +996,18 @@ function HomePage() {
 
   if (isAppLoading) {
     return <LoadingScreen />;
+  }
+
+  // ✅ IF LOGGED IN BUT NEEDS PROFILE, SHOW THE COMPLETION SCREEN
+  if (user && needsProfile) {
+    return (
+      <CompleteProfile 
+        onComplete={(updatedData) => {
+          setUser({ ...user, ...updatedData });
+          setNeedsProfile(false); 
+        }} 
+      />
+    );
   }
 
   // ============================================
